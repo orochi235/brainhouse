@@ -905,21 +905,11 @@ export class TranscriptMonitor {
     // every poll-interval seconds and we don't want to emit an upsert
     // delta when nothing actually changed. A null→null pass (no `.hued`
     // present, never has been) is also a no-op.
-    const current = this.themeOf(panelId);
+    const current = this.store.themeOf(panelId);
     if (themesEqual(current, theme)) return;
     for (const delta of this.store.setTheme(panelId, theme)) {
       this.emitter.emit('delta', delta);
     }
-  }
-
-  /** Look up the panel's currently-stamped theme without exposing the
-   * store's private `panels` map. snapshot() returns DTOs, which carry
-   * `theme`. */
-  private themeOf(panelId: string): PanelTheme | null {
-    for (const p of this.store.snapshot()) {
-      if (p.id === panelId) return p.theme ?? null;
-    }
-    return null;
   }
 
   /** Walks every active panel and re-checks its `.hued` for changes.

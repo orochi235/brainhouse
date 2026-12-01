@@ -582,6 +582,11 @@ export class SessionStore {
     return buildSessionSummary(panel, 'never', this.clock());
   }
 
+  /** The panel's stamped theme; null for no theme or no such panel. */
+  themeOf(panelId: string): PanelTheme | null {
+    return this.panels.get(panelId)?.theme ?? null;
+  }
+
   /** Stamp the panel's theme. Called by the monitor once .hued has been read. */
   setTheme(panelId: string, theme: PanelTheme | null): Delta[] {
     const panel = this.panels.get(panelId);

@@ -78,12 +78,19 @@ export class ProcessTracker extends EventEmitter {
    * `done` during a long transcript-quiet stretch. A session drops out
    * within ~2 sweeps of its process exiting (the reconciler's miss debounce). */
   liveSessionIds(): Set<string> {
+    // Callers ask once per panel inside one synchronous walk, so the set is
+    // kept until the event loop turns: rebuilding it per call was panels × rows.
+    if (this.liveIds) return this.liveIds;
     const ids = new Set<string>();
     for (const r of this.rec.getQualifyingRows()) if (r.session_id) ids.add(r.session_id);
+    this.liveIds = ids;
+    setImmediate(() => { this.liveIds = null; });
     return ids;
   }
+  private liveIds: Set<string> | null = null;
 
   handleHookRecord(rec: any) {
+    this.liveIds = null;
     if (rec.kind === 'session_pid') {
       const cwd = rec.cwd ?? '';
       this.rec.registerSession(rec.session_id, {
@@ -127,6 +134,7 @@ export class ProcessTracker extends EventEmitter {
       const [ps, cwds] = await Promise.all([this.listProcesses(), this.listCwds()]);
       const cwdLookup = (pid: number) => cwds.get(pid) ?? null;
       const { upserts, deletes } = this.rec.tick(ps, this.now(), cwdLookup);
+      this.liveIds = null;
       await stampProjectThemes(upserts);
       for (const r of upserts) this.emit('upsert', r);
       for (const id of deletes) this.emit('delete', id);
@@ -238,6 +246,7 @@ export class ProcessTracker extends EventEmitter {
         });
         if (!same) {
           this.rec.setPorts(row.process_id, merged);
+          this.liveIds = null;
           this.emit('ports', { process_id: row.process_id, ports: merged });
         }
       }
