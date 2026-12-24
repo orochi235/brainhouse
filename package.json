@@ -36,7 +36,7 @@
     "test:server": "npm run test -w server",
     "test:client": "npm run test -w client",
     "test:bin": "vitest run --config vitest.bin.config.mts",
-    "test": "npm run test:server && npm run test:client && npm run test:bin",
+    "test": "npm run test:server && npm run test:client && npm run test:bin && npm run test:scan",
     "scan:transforms": "tsx scripts/scan-transforms.mts",
     "test:scan": "vitest run --config vitest.scan.config.mts",
     "postinstall": "node scripts/ensure-platform-binaries.mjs"

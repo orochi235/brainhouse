@@ -673,18 +673,6 @@ session in the same project actually owns — probably fine since the
 reminder text already says "from this session" loosely, and the model
 can confirm via `bash_id` / port before acting.
 
-## scan-transforms: wire test:scan into the aggregate suite
-
-The selector-schema watcher (`scripts/scan-transforms/`, skill
-`scan-transforms`) has its own vitest run under `npm run test:scan`
-(config `vitest.scan.config.mts`), but it is NOT part of the root
-`npm test` (which only chains `test:server` + `test:client`). So the
-scan tool's 18 tests don't run in the standard suite and can silently
-bit-rot. Fold `test:scan` into the root `test` script (or add a
-`test:all` that includes it). The `observed.json` drift-guard already
-rides along in `test:client`, so only the tool's own logic tests are
-currently orphaned.
-
 ## scan-transforms: stream large log files instead of slurping
 
 `scripts/scan-transforms.mts` reads each matched `.jsonl` fully into
