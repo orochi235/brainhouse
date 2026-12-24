@@ -770,12 +770,13 @@ reply, because codebase questions need reads). So it needs the model.
 Start with the free half — `AskUserQuestion` is already structured and
 appears 217× across 200 transcripts, needing no inference at all.
 
-## Color math is duplicated between client and server
+## The auto-picked `.hued` foreground ignores WCAG
 
-WCAG contrast lives in both `client/src/lib/contrast.ts` and
-`server/src/contrast.ts`, because the two packages share no source. The
-server's auto-picked `.hued` foreground also still uses a YIQ threshold
-rather than WCAG. Give the workspace a shared module and fold both in.
+`buildTheme` (`server/src/theme.ts`) picks black or white by a YIQ threshold
+of 128, while every other color choice goes by WCAG contrast
+(`server/src/contrast.ts`, shared with the client). Switching turns some
+mid-tones' text from white to black (pure red: 4.0:1 on white, 5.3:1 on
+black), so look at the themes in use first.
 
 ## `npm run check` fails on files nobody is editing
 

@@ -1,28 +1,6 @@
+import { contrastRatio } from '@server/contrast.ts';
 import { describe, expect, it } from 'vitest';
-import { contrastRatio, readableInk } from './contrast.ts';
-
-describe('contrastRatio', () => {
-  it('is 21 for black on white', () => {
-    expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 5);
-  });
-
-  it('is 1 for a color against itself', () => {
-    expect(contrastRatio('#3b82f6', '#3b82f6')).toBeCloseTo(1, 5);
-  });
-
-  it('is symmetric', () => {
-    expect(contrastRatio('#ffffff', '#767676')).toBeCloseTo(contrastRatio('#767676', '#ffffff'), 5);
-  });
-
-  it('reads the space-separated hsl() form worktreeColor emits', () => {
-    // hsl(0 0% 100%) is white.
-    expect(contrastRatio('hsl(0 0% 100%)', '#000000')).toBeCloseTo(21, 5);
-  });
-
-  it('reads hex shorthand', () => {
-    expect(contrastRatio('#fff', '#000')).toBeCloseTo(21, 5);
-  });
-});
+import { readableInk } from './contrast.ts';
 
 describe('readableInk', () => {
   it('keeps white on a dark badge', () => {
