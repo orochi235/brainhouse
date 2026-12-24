@@ -673,17 +673,6 @@ session in the same project actually owns — probably fine since the
 reminder text already says "from this session" loosely, and the model
 can confirm via `bash_id` / port before acting.
 
-## scan-transforms: stream large log files instead of slurping
-
-`scripts/scan-transforms.mts` reads each matched `.jsonl` fully into
-memory (`readFileSync(f,'utf8').split('\n')`) and accumulates *every*
-line across *all* files into one `lines: string[]` before scanning. On
-a heavy `--all` run that's the whole log corpus resident at once (real
-runs already process ~270k events). Functionally fine today, but it's
-the one scalability cliff. Sketch: stream line-by-line (`readline`) and
-feed `scanLines` incrementally, or expose a per-file scan the CLI folds,
-so memory stays flat regardless of corpus size.
-
 ## Scratchpad dirs: figure out whether/how to detect & support them
 
 Newer Claude Code sessions get a per-session scratchpad temp dir the

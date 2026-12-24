@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readLines } from './scan-transforms/lines.mts';
 import { mergeObserved } from './scan-transforms/merge.mts';
 import { scanLines } from './scan-transforms/scan.mts';
 import type { ObservedDb } from './scan-transforms/types.mts';
@@ -59,18 +60,11 @@ function main() {
   const scanAt = new Date().toISOString();
 
   const files = findLogs(root, sinceMs);
-  const lines: string[] = [];
-  for (const f of files) {
-    try {
-      for (const l of readFileSync(f, 'utf8').split('\n')) {
-        if (l.trim().length > 0) lines.push(l);
-      }
-    } catch (err) {
+  const result = scanLines(
+    readLines(files, (f, err) => {
       process.stderr.write(`[scan] unreadable ${f}: ${String(err)}\n`);
-    }
-  }
-
-  const result = scanLines(lines);
+    }),
+  );
 
   const existing: ObservedDb = existsSync(OBSERVED_PATH)
     ? JSON.parse(readFileSync(OBSERVED_PATH, 'utf8'))

@@ -9,7 +9,7 @@ import type { Cluster, ScanResult, SelectorTally } from './types.mts';
 import { maxVersion, minVersion } from './version.mts';
 
 /**
- * Core scan over already-read JSONL lines. No filesystem — the CLI feeds
+ * Core scan over JSONL lines, taken one at a time. No filesystem — the CLI feeds
  * lines in so this stays unit-testable. Each line's `version` is read off
  * the raw record and attributed to every Event the line yields.
  *
@@ -18,7 +18,7 @@ import { maxVersion, minVersion } from './version.mts';
  * surfaces novel tool names and event shapes that lack their own selector
  * entry even though a broad selector would cover them.
  */
-export function scanLines(lines: string[]): ScanResult {
+export function scanLines(lines: Iterable<string>): ScanResult {
   const perSelector: Record<string, SelectorTally> = {};
   for (const def of SELECTOR_REGISTRY) {
     perSelector[def.key] = { count: 0, minVersion: null, maxVersion: null };
