@@ -18,16 +18,25 @@ afterEach(() => queryMock.mockReset());
 describe('useScrollBackfill', () => {
   it('prepends fetched older events to the live events', async () => {
     queryMock.mockResolvedValue({ events: [ev('old1'), ev('old2')], hasMore: true });
-    const live = [ev('live1')];
+    const live = [ev('S:auto-title:1'), ev('live1')];
     const { result } = renderHook(() =>
       useScrollBackfill({ bodyRef, panelId: 'S', liveEvents: live, hasMore: true }),
     );
-    expect(result.current.mergedEvents.map((e) => e.uuid)).toEqual(['live1']);
+    expect(result.current.mergedEvents.map((e) => e.uuid)).toEqual(['S:auto-title:1', 'live1']);
     await act(async () => {
       await result.current.loadOlder();
     });
-    expect(result.current.mergedEvents.map((e) => e.uuid)).toEqual(['old1', 'old2', 'live1']);
-    expect(queryMock).toHaveBeenCalledWith({ panelId: 'S', beforeUuid: 'live1', limit: 500 });
+    expect(result.current.mergedEvents.map((e) => e.uuid)).toEqual([
+      'old1',
+      'old2',
+      'S:auto-title:1',
+      'live1',
+    ]);
+    expect(queryMock).toHaveBeenCalledWith({
+      panelId: 'S',
+      beforeUuids: ['S:auto-title:1', 'live1'],
+      limit: 500,
+    });
   });
 
   it('does not issue a second fetch while one is in flight', async () => {

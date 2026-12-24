@@ -3,6 +3,9 @@ import { type RefObject, useCallback, useLayoutEffect, useMemo, useRef, useState
 import { trpc } from '../trpc.ts';
 
 const HISTORY_PAGE = 500;
+/** How many of our oldest events to offer as the cursor. The transcript lacks
+ * the few the server added itself, so the very oldest alone can miss. */
+const CURSOR_CANDIDATES = 20;
 /** Fire backfill when the scroll container is within this many px of top. */
 const TOP_TRIGGER_PX = 200;
 /** Same "at bottom" slack PanelCard uses for stick-to-bottom. */
@@ -45,14 +48,14 @@ export function useScrollBackfill({ bodyRef, panelId, liveEvents, hasMore }: Arg
   const loadOlder = useCallback(async () => {
     if (inFlight.current) return;
     if (!hasMore && !moreBelowCursor) return;
-    const cursor = (older[0] ?? liveEvents[0])?.uuid;
-    if (!cursor) return;
+    const oldest = mergedEvents.slice(0, CURSOR_CANDIDATES).map((e) => e.uuid);
+    if (oldest.length === 0) return;
     inFlight.current = true;
     anchorRef.current = bodyRef.current?.scrollHeight ?? null;
     try {
       const res = await trpc.panelHistory.query({
         panelId,
-        beforeUuid: cursor,
+        beforeUuids: oldest,
         limit: HISTORY_PAGE,
       });
       // tRPC infers a structurally-equivalent but nominally-distinct Event
@@ -63,7 +66,7 @@ export function useScrollBackfill({ bodyRef, panelId, liveEvents, hasMore }: Arg
     } finally {
       inFlight.current = false;
     }
-  }, [bodyRef, hasMore, liveEvents, moreBelowCursor, older, panelId]);
+  }, [bodyRef, hasMore, mergedEvents, moreBelowCursor, panelId]);
 
   const reset = useCallback(() => {
     setOlder([]);

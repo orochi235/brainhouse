@@ -510,13 +510,13 @@ export const appRouter = t.router({
   debugState: t.procedure.query(({ ctx }) => collectDebugState(ctx.monitor)),
 
   /** Lazy scroll-back: re-parse a panel's transcript JSONL and return the
-   * `limit` events immediately before `beforeUuid`. Read-only; the full
+   * `limit` events immediately before the oldest of `beforeUuids` it has. Read-only; the full
    * history lives in the JSONL, not the in-memory live window. */
   panelHistory: t.procedure
     .input(
       z.object({
         panelId: z.string(),
-        beforeUuid: z.string(),
+        beforeUuids: z.array(z.string()).min(1).max(50),
         limit: z.number().int().positive().max(2000).default(500),
       }),
     )
@@ -524,7 +524,7 @@ export const appRouter = t.router({
       const file = ctx.monitor.sourceFileForPanel(input.panelId);
       if (!file) return { events: [], hasMore: false };
       const { events } = await loadJsonlAsPanel(file);
-      return sliceHistory(events, input.beforeUuid, input.limit);
+      return sliceHistory(events, input.beforeUuids, input.limit);
     }),
 
   deltas: t.procedure.subscription(async function* ({ ctx, signal }) {

@@ -122,7 +122,7 @@ describe('panelHistory', () => {
     const prefs = { get: () => ({}) } as never;
     const caller = appRouter.createCaller({ monitor, prefs });
 
-    const res = await caller.panelHistory({ panelId: 'S', beforeUuid: 'u3', limit: 10 });
+    const res = await caller.panelHistory({ panelId: 'S', beforeUuids: ['u3'], limit: 10 });
     expect(res.events.map((e) => e.uuid)).toEqual(['u1', 'u2']);
     expect(res.hasMore).toBe(false);
   });
@@ -131,7 +131,7 @@ describe('panelHistory', () => {
     const monitor = { sourceFileForPanel: () => null } as never;
     const prefs = { get: () => ({}) } as never;
     const caller = appRouter.createCaller({ monitor, prefs });
-    const res = await caller.panelHistory({ panelId: 'nope', beforeUuid: 'x', limit: 10 });
+    const res = await caller.panelHistory({ panelId: 'nope', beforeUuids: ['x'], limit: 10 });
     expect(res).toEqual({ events: [], hasMore: false });
   });
 });

@@ -801,7 +801,9 @@ UI/server is meant to uphold. New entries go at the bottom.
   backlogs.** `snapshot()` sends no events for mini panels (they render
   as title strips) and only the trailing `SNAPSHOT_EVENTS_CAP` events
   for live/done panels; scroll-back backfills older events from the
-  JSONL via `panelHistory`. Promoting a panel out of mini reseeds its
+  JSONL via `panelHistory`. The client offers its oldest few uuids as
+  the cursor, since an event the server added itself (an auto-title marker)
+  isn't in the JSONL to page back from. Promoting a panel out of mini reseeds its
   events on the `panel_upsert` (capped at `RESEED_EVENTS_CAP`, matching
   the client's `LIVE_WINDOW`); when the server holds no events for it —
   hydrated after a restart, file outside the bootstrap window —
