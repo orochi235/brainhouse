@@ -1140,7 +1140,55 @@ describe('TranscriptMonitor', () => {
       }
     });
 
-    it('short-circuits to true when the session is already live', async () => {
+    /** What a connected client would hold: panel ids and how many events each. */
+    function clientOf(monitor: TranscriptMonitor): Map<string, number> {
+      const held = new Map<string, number>();
+      monitor.emitter.on('delta', (d) => {
+        if (d.op === 'panel_remove') held.delete(d.panel_id);
+        else if (d.op === 'panel_upsert')
+          held.set(d.panel.id, d.events?.length ?? held.get(d.panel.id) ?? 0);
+        else if (d.op === 'event_append' && held.has(d.panel_id))
+          held.set(d.panel_id, (held.get(d.panel_id) ?? 0) + 1);
+      });
+      return held;
+    }
+
+    it('takes a binned session out of the bin and gives clients its events back', async () => {
+      const monitor = newMonitor();
+      const client = clientOf(monitor);
+      monitor.ingest(userTextEvent({ session_id: 'binned-1', cwd: '/x' }));
+      for (const d of monitor.store.bin('binned-1')) monitor.emitter.emit('delta', d);
+      expect(client.has('binned-1')).toBe(false);
+
+      expect(await monitor.reopenSession('binned-1')).toBe(true);
+      expect(client.get('binned-1')).toBe(1);
+      expect(monitor.store.binnedDtos()).toEqual([]);
+      expect(monitor.store.panel('binned-1')?.events).toHaveLength(1);
+    });
+
+    it('hands over a session the store holds but the snapshot had left out', async () => {
+      const monitor = new TranscriptMonitor({
+        roots: [],
+        hookEventsDir: null,
+        discovery: {
+          uiWindowSeconds: 1,
+          backgroundMaxAgeSeconds: 0,
+          backgroundBatchSize: 1,
+          backgroundIntervalMs: 0,
+        },
+      });
+      monitor.ingest(
+        userTextEvent({ session_id: 'aged-1', cwd: '/x', ts: '2020-01-01T00:00:00.000Z' }),
+      );
+      expect(monitor.store.snapshot()).toEqual([]);
+      const client = clientOf(monitor);
+
+      expect(await monitor.reopenSession('aged-1')).toBe(true);
+      expect(client.get('aged-1')).toBe(1);
+      expect(monitor.store.snapshot().map((p) => p.id)).toEqual(['aged-1']);
+    });
+
+    it('returns true when the session is already live', async () => {
       const monitor = newMonitor();
       monitor.ingest(userTextEvent({ session_id: 'live-1', cwd: '/x' }));
       expect(monitor.store.snapshotHas('live-1')).toBe(true);

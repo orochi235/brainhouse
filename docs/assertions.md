@@ -215,7 +215,10 @@ UI/server is meant to uphold. New entries go at the bottom.
   falls back to scanning each root's project dirs (and `projects/<…>`) for a
   bare `<id>.jsonl`, recovering the cwd from the transcript's own records on
   ingest. So "open regardless of status" works for an un-summarized session —
-  if the file is on disk, clicking its row surfaces it.
+  if the file is on disk, clicking its row surfaces it. A session the server
+  already holds is not re-parsed (its events would all dedupe, and no client
+  would hear of it): it comes out of the bin and the dock, and
+  `SessionStore.resurface` upserts it with its events and its subagents.
 - **Back-fill is durable across restarts.** `BackgroundIndexer.runToCompletion`
   drains the deferred queue once per start, so a pass interrupted by a restart
   would otherwise re-walk from the top and drop the same tail every time —

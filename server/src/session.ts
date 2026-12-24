@@ -721,6 +721,34 @@ export class SessionStore {
     ];
   }
 
+  /** Hand a panel this store already holds back to clients that dropped it, or
+   * never had it because it aged out of the window: out of the bin and the
+   * dock, with its events and its subagents. Upserting a panel a client does
+   * hold is harmless, so callers needn't know which case they are in. */
+  resurface(panelId: string): Delta[] {
+    const panel = this.panels.get(panelId);
+    if (!panel) return [];
+    if (panel.binned_at !== null || panel.status === 'mini') {
+      panel.binned_at = null;
+      if (panel.status === 'mini') panel.status = 'done';
+      panel.status_changed_at = this.clock();
+      this.persistPanel(panel);
+    }
+    const subagents = Array.from(this.panels.values()).filter(
+      (p) => p.parent_panel_id === panelId && p.binned_at === null,
+    );
+    return [panel, ...subagents].map((p) => {
+      // As in snapshot(), a mini panel's backlog waits for its restore; and
+      // `events: []` would wipe whatever copy the client has.
+      const events = p.status === 'mini' ? [] : p.events.slice(-RESEED_EVENTS_CAP);
+      return {
+        op: 'panel_upsert' as const,
+        panel: this.toDto(p),
+        ...(events.length > 0 ? { events } : {}),
+      };
+    });
+  }
+
   /** Permanent removal. Used by the trash-bin "purge" button or the
    * lifecycle auto-removal for unbinned panels. */
   remove(panelId: string): Delta[] {
@@ -977,8 +1005,8 @@ export class SessionStore {
     return this.panels.get(panelId);
   }
 
-  /** True if a (non-binned) panel for this id is currently surfaced-eligible
-   * in memory. Used to short-circuit on-demand reopen for an already-live id. */
+  /** True if this store holds a non-binned panel for the id. Clients may still
+   * lack it: `snapshot()` leaves out one that has aged past the window. */
   snapshotHas(id: string): boolean {
     const p = this.panels.get(id);
     return !!p && p.binned_at === null;

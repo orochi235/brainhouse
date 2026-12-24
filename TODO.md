@@ -766,42 +766,6 @@ transform/parser hook to detect the trigger, and a UI surface to browse
 the collected questions. Later: widen detection beyond `/btw` (heuristic
 or model-assisted "this is a how-does-X-work question").
 
-## `reopenSession` is a silent no-op on a panel the server already holds
-
-Found 2026-08-16 while testing the inline-image work. Reopening a session
-that had been binned did all its work and surfaced nothing, returning
-`{ ok: true }`.
-
-`TranscriptMonitor.reopenSession` short-circuits only when
-`store.snapshotHas(sessionId)` — which is `panel exists && binned_at ===
-null`. A binned panel fails that check, so reopen proceeds: re-resolves the
-transcript, re-parses it, and calls `ingest` for every event. But
-`SessionStore.apply` dedupes on `panel.events.some(e => e.uuid ===
-event.uuid)` and returns early, so every one of those events is a dedupe hit
-and the whole replay emits **zero deltas**. Meanwhile `bin()` already sent
-the client a `panel_remove`. Client and server now disagree permanently: the
-server holds a full panel the client has dropped and will never hear about
-again. Only `bin.restore` (which does emit) brings it back.
-
-Nothing here is bin-specific — any path that drops a panel client-side while
-the server keeps its events makes reopen unrecoverable. The bin is just the
-reachable instance.
-
-Fixes worth considering, roughly in order:
-
-- Make `reopenSession` unbin when the target panel is binned, before
-  re-ingesting. Reopening a trashed session is a clear "I want this back".
-- Have it return something honest — `{ ok: false, reason: 'binned' }` or
-  `{ ok: true, surfaced: false }` — so a caller can tell "reopened" from
-  "did nothing". Today `ok: true` means only "a transcript was found".
-- Consider a `panel_upsert` at the end of a reopen regardless of whether
-  `apply` produced deltas, so a client that has lost the panel gets it back.
-  This is the general fix for the client/server divergence; the two above
-  only cover the bin.
-
-The early-return comment reads `// already live`, which is also wrong for the
-binned case — it's "already resident", and residency is not visibility.
-
 ## [HIGH] Cap browser-MCP spawn at the MCP config
 
 Sessions launch `@playwright/mcp` and `chrome-devtools-mcp` servers they

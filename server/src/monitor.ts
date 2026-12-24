@@ -655,19 +655,24 @@ export class TranscriptMonitor {
     }
   }
 
-  /** Re-create a reaped/never-surfaced session as a live panel on demand.
-   * Resolves the transcript from its persisted cwd, parses it fully, and
-   * feeds it through the normal ingest() path so deltas reach subscribers.
+  /** Surface a session as a panel on demand, whatever state it is in. One the
+   * store holds no events for (reaped, never surfaced, hydrated empty) is
+   * parsed from its transcript through the normal ingest() path. One it does
+   * hold isn't re-parsed: apply() would dedupe every event and emit nothing,
+   * so a client that lost the panel (binned, aged out) is handed it whole.
    * Returns false if the session isn't known or its file is gone. */
   async reopenSession(sessionId: string): Promise<boolean> {
-    if (this.store.snapshotHas(sessionId)) return true; // already live
-    if (!(await this.ingestTranscriptFromDisk(sessionId))) return false;
+    if (!this.store.panel(sessionId)?.events.length) {
+      const parsed = await this.ingestTranscriptFromDisk(sessionId);
+      if (!parsed && !this.store.panel(sessionId)) return false;
+    }
     // Persist the reopen so it survives a reload: mark the owner kept (the
     // in-memory surfacing gate) and stamp `user_kept` in intentions (the
     // durable seed re-read on the next hydrate). Without this the surfacing
     // gate re-hides the (out-of-window) session on the next snapshot.
     this.store.setForceSurfaced(sessionId, true);
     this.persistKept(sessionId, true);
+    for (const d of this.store.resurface(sessionId)) this.broadcast(d);
     return true;
   }
 
