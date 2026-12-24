@@ -619,7 +619,7 @@ UI/server is meant to uphold. New entries go at the bottom.
   clock but stays in the tray indefinitely so the user can always see
   recent sessions regardless of how long ago they last did anything. The
   full slot-allocation rules (which decide grid vs tray placement on top
-  of this lifecycle) are tracked in `TODO.md` under "Slot allocator".
+  of this lifecycle) are in `client/src/lib/slotAllocator.ts`.
 
 - A subagent can be **broken out** of its parent's nested tray into the
   top-level grid (or dock, via a drag onto the mini strip). When broken

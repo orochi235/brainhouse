@@ -2,9 +2,6 @@
 
 ## Page load — residual polish (bulk fixed 2026-08-12)
 
-The bootstrap payload was the whole story: 52.8 MB of docked-mini event
-backlogs → snapshot now caps events (mini = none, reseeded on restore;
-live/done = trailing window). First panel paint went ~12 s → ~0.6 s.
 Remaining smaller items, none currently painful:
 
 - **Client bundle**: build warns about >500 kB chunks — no
@@ -16,61 +13,16 @@ Remaining smaller items, none currently painful:
 
 ## Cold-start + lifecycle work (surfaced 2026-06-16 first prod run)
 
-First prod run (`node server/dist/index.js`, not dev) surfaced three issues:
-
 - **[TEST CASE] Misbehaving subagent status tracking.** This session's
   transcript (2026-06-16) is a good repro — subagent statuses tracked
   incorrectly during/around the cold-start flood. Capture the exact
   session-id + offending record timestamp as a fixture for the
-  liveness/status logic (relates to the [FIXED f8dc933] process-aware
-  liveness work in the memory-leak section below). TODO: pin the
-  transcript path + the specific `ts`.
+  liveness/status logic (relates to the process-aware liveness work,
+  f8dc933). TODO: pin the transcript path + the specific `ts`.
 
-- **[IMPLEMENTED] Cold start floods the UI with ~600 placeholder-titled
-  panels.** Built per `docs/superpowers/plans/2026-06-16-cold-start-bounded-discovery.md`
-  on branch `feat/cold-start-bounded-discovery`: surfacing gate in
-  `snapshot()` (live-or-within-`discovery.uiWindowSeconds`/48h); bootstrap
-  bounded to the same window + a deferred queue; throttled `BackgroundIndexer`
-  fills `session_summary` for older (≤`backgroundMaxAgeSeconds`/90d) sessions
-  with no panels/deltas; `reopenSession` on-demand fast-load. Live-verified:
-  surfaced set bounded below total-known, indexer wrote ~330 summaries,
-  reopen surfaces a real reaped session. Behavior in `docs/assertions.md`.
-  **Follow-ups discovered during build:**
-  - **[FIXED]** `reopenSession` was ephemeral — a reopened OLD session
-    vanished on reload (re-gated). Now durable: reopen marks the owner
-    force-surfaced (bypasses the `uiWindowSeconds` gate) and persists
-    `user_kept = true`; `SessionStore.hydrate()` re-seeds the allowlist from
-    intentions, so it survives reload. `intentions.upsert` keeps the set in
-    sync (dismiss clears it), which also fixes the latent restore-from-dock
-    vanish-on-reload bug. Behavior in `docs/assertions.md`.
-  - **[FIXED]** reopen now restores subagents too — it enumerates the
-    session's `subagents/` dir and ingests each `.jsonl` (+ `.meta.json`
-    sidecar) so the nested tray rebuilds, not just the parent panel.
-    (`watcher.subagentFilesFor` / `parseMetaFile`.)
-  - **[FIXED]** `sourceFileForPanel` (panelHistory scroll-back) had the SAME
-    latent path bug — fixed in 9f5712f (tries both `<root>/<encoded>/` and
-    `<root>/projects/<encoded>/`).
-  - **[FIXED]** `setRoots` (runtime root hot-swap) now restarts the
-    `BackgroundIndexer` (shared `startBackgroundIndexer()` helper), so
-    newly-deferred files get summarized immediately instead of waiting for
-    the next restart.
-  - Tuning: 48h surfaced ~437 panels on the real account (genuine recent
-    volume). If still too many, lower `discovery.uiWindowSeconds`. (Config
-    only — left as a dial.)
-
-- **[FIXED] Project widget can't be dismissed — reappears ~1s later.**
-  Root cause was twofold: the widget hide reused `usePanelDismissal`,
-  whose `isHidden` resurrects on the next `last_event_at` bump (fatal for
-  a widget aggregating an *active* project) and whose prune drops any id
-  absent from the live `panels` map (a `project:<repo>` id never is one).
-  Fix: dedicated sticky `useHiddenWidgets` hook (`lib/hiddenWidgets.ts`,
-  unit-tested) — presence = hidden, no timestamp compare, no prune — plus
-  unpin-on-close in `App.tsx`. Persists through the shared `hidden_at`
-  intentions column; re-seeds as hidden on reload. Verified live against
-  an active `brainhouse` widget (stayed gone through 4s of activity + a
-  reload). Behavior recorded in `docs/assertions.md`. NOTE: there is no
-  restore UI yet — a dismissed widget stays hidden until its `hidden_at`
-  row is cleared. Add a `show` affordance if that proves annoying.
+- **A dismissed project widget has no restore UI yet** — it stays hidden
+  until its `hidden_at` row is cleared. Add a `show` affordance if that
+  proves annoying.
 
 - **Scanner should know its remaining work, not fire blind.** The startup
   scan currently emits updates as it stumbles across files, so the UI
@@ -84,46 +36,9 @@ First prod run (`node server/dist/index.js`, not dev) surfaced three issues:
 
 ## Memory-leak hunt — remaining items
 
-The two dominant renderer leaks are fixed: unbounded per-panel `Event[]`
-retention (`LIVE_WINDOW` cap) and **React dev-mode `performance.measure()`
-accumulation** (2M+ `PerformanceMeasure` objects → 158MB+ native memory;
-now reaped every 10s in DEV via `startMeasureReaper`, prod emits none).
-
 Still open (smaller, real growers — confirmed by audit + heap profiling):
-- **[FIXED 2026-06-15, f8dc933] Active sessions/subagents rendered as
-  idle/done while still running** (and the reverse on the way back). Root
-  cause: liveness was inferred purely from transcript-write recency, but
-  Claude Code flushes transcript records in BURSTS at turn/step boundaries,
-  so a long agentic turn left a >60s gap that crossed the longstanding
-  `idleSeconds`=60 threshold (`session.ts` live→done) and flipped a
-  still-working session to `done`. Ruled out: the clock refactor (clock.ts +
-  IdleCell math verified correct), watcher tail-latency (disk newest-record
-  age == server `last_event_at`), and data loss (`7c0e7044` reconciled
-  exactly vs disk — every dialogue turn present; "missing messages" was
-  mis-rendered state). FIX: process-aware liveness — the live→done guard now
-  consults `ProcessTracker.liveSessionIds()` and holds `live` while the
-  owning `claude` process is alive, flipping promptly once it exits;
-  subagents key off their parent session. Injected like the `clock` dep.
-  Still-worth-doing follow-up: harden the `useDeltaStream` `onError → offline`
-  path (tRPC v11 auto-reconnects, so not the cause, but defensive).
-- **[FIXED 2026-06-15] Trace store / transform-toggles / scrollMemory
-  never prune.** All three keyed per panel id, growing one entry per
-  panel ever seen for the life of the tab. Fixed with a single prune
-  effect in `App.tsx` (`AppMain`) keyed on the *unfiltered* `allPanels`
-  set — so a blacklisted-but-still-live session keeps its state — that
-  drives `TraceStore.prune()` (drops the heavy `PanelTrace`, deletes the
-  entry when no listeners remain), `pruneToggles()` (drops the in-memory
-  Map entry; localStorage left intact so toggles re-hydrate on reuse),
-  and `pruneScrollPositions()` (clears dead sessionStorage keys eagerly
-  rather than waiting on the 60s TTL). Mirrors the `lib/hiddenPanels.ts`
-  pattern. Each store guards entries that still have live subscribers.
-- **[FIXED 2026-06-15] httpProbe cache add-only.** Wired the existing
-  `retainOnly()` into `maybeSweepPorts`: the `portRows === null` bail
-  already filters lsof failures (the flicker risk surfaces as null, not
-  an empty array), so when we reach the eviction the listening-port set
-  is authoritative — dropping cached `is_http` for vanished ports lets a
-  dead → reused port re-probe instead of inheriting the prior binder's
-  result.
+- Harden the `useDeltaStream` `onError → offline` path (tRPC v11
+  auto-reconnects, so defensive only).
 - **Server-side slow growers** (still open): `session.ts` `repoRootCache`,
   `watcher.ts` `offsets`, and `reconciler.ts` session-keyed maps only
   shrink on clean `session_end`.
@@ -191,58 +106,15 @@ prefs assertion in `docs/assertions.md`.
 Still on the table (no urgency):
 - **Favicon badge / dot.** Cheap visual on the tab strip, complements
   the title flash. Needs a small canvas-favicon helper.
-- **OS-level notification via a server-side helper** (`osascript` /
-  `notify-send`). More reliable than the browser API but adds platform
-  branching; only worth it if the browser path proves unreliable.
 - **Panel-level wake-up.** When the flag flips on, scroll the panel
   into view and pulse it — useful even with brainhouse in the
   foreground. Currently we only do this on toast click.
-
-## [IMPLEMENTED] Auto-title marker is a visible seam in non-markdown renderers
-
-Resolved in two stages: option 3 shipped as the out-of-band
-server-side titler (`server/src/titler.ts`, replacing the inline
-marker hook), then Claude Code's own built-in `ai-title` transcript
-records were adopted as free proposals with the out-of-band titler
-skipping any panel that has one — parent sessions now title with
-zero marker and near-zero spend; our titler covers subagent panels.
-
-The inline `<!-- bh-title: ... -->` marker the auto-title hook asks
-the model to emit is invisible in browser/markdown contexts (its
-whole design conceit) but renders literally in CLI output, where
-brainhouse's pitch of "seamless instrumentation" springs a leak.
-
-The marker has to live on the wire for the server to parse it from
-JSONL. Stripping it server-side before display only helps
-brainhouse's own UI; it does nothing for the user's `claude` CLI
-session printing the response text.
-
-Options worth considering:
-1. **Move auto-title back to a Stop hook** that runs `claude -p`
-   on a longer cadence. Invisible to all renderers but expensive
-   (~50k tokens per invocation due to harness boot — the cost was
-   why we moved to inline).
-2. **Sentinel tool_use the server intercepts**. Have the model
-   call a no-op `BhSetTitle` tool with the title in `input`. CLI
-   still renders tool capsules though, so this trades a comment
-   leak for a tool-call leak — arguably worse.
-3. **Out-of-band server-side titler**: server reads
-   assistant_text + last_prompt periodically, runs its own
-   small-model summarization without involving the in-band turn.
-   Adds infra (cheap LLM client, queue) but is the only truly
-   seamless option.
-4. **Live with it**. Marker is short, fires only every Nth turn.
-   The leak is small; weigh against build cost of #3.
-
-If brainhouse positions itself as seamless, a visible side channel
-is the wrong default. Lean toward #3 (or a cheap local variant —
-e.g. a Haiku call) when there's time.
 
 ## Project widgets
 
 Scaffolding landed: one card per observed repo, auto-derived from the
 cwds of currently-loaded panels. Same outer dimensions as a session
-`PanelCard`, body is intentionally empty for v0. Lives at
+`PanelCard`. Lives at
 `client/src/lib/projectWidgets.ts` + `components/ProjectWidgetCard.tsx`,
 rendered in the grid after session cards (`App.tsx`). Counts as
 additional cells in `useGridLayout`; **not** part of the slot allocator
@@ -303,71 +175,12 @@ Open follow-ups:
 - **Exclusions pref**: UI in prefs to hide specific projects.
 - **Cold-project rule**: optionally only show widget when the
   project has had no activity in N days. Today it's always-on.
-- **Pin / hide via intentions**: pseudo-id `project:<repo>` is
-  safe to share with `panel_id` in the intentions table.
 
-## [HIGH] Slot allocator: keep recent sessions visible, fill voids
+## Slot allocator: process-dead detection
 
-Replace the purely time-based `live → done → mini → reap` lifecycle as
-the sole driver of grid vs tray placement. Current behavior:
-- A still-running session that goes idle ages through done→mini→removed
-  on the clock, even though the process is alive.
-- An empty grid with a couple of mini tiles produces a big black void
-  when no work is currently in flight.
-
-Design: lifecycle still tracks `live`/`done`/`mini` server-side
-(useful as visual hints + reaping signal), but **placement** is decided
-by a client-side slot allocator that fills a target of N grid slots.
-
-Priority order (top wins):
-0. **Pinned** panels — always primary. Hard rule; pins override
-   everything else including the slot cap. If pins exceed N, all pins
-   still render and the fill step is skipped.
-1. **Live unpinned** panels — always primary, as many as exist.
-2. **Fill remaining slots** with closed/idle panels via per-project
-   round-robin (most-recent first):
-   - Pass 1: most-recent panel per project.
-   - Pass 2: second-most-recent per project.
-   - …until slots are full.
-   If only one project has activity, all slots fill from it (no quota
-   holds a slot open for an absent project).
-3. **Overflow** → mini tray. Includes user-dismissed and user-mini'd
-   panels regardless of allocator opinion.
-
-Reaping (server-side) — separate concern: only ended panels are
-eligible. A `mini` panel whose `panel.ended === false` lingers
-indefinitely; the allocator decides if it's primary or tray. Gate lives
-in `session.ts:tick`'s `mini → remove` branch alongside the existing
-`hasLiveSubagents` guard.
-
-Open questions:
-- **N**: target slot count. Start with a constant (6?), revisit if it
-  should track viewport width.
-- **Project key**: cwd's repo segment, or worktree key? Different
-  worktrees of the same repo are arguably one project for fill purposes
-  (diversify across repos) but separate for the existing
-  group-by-worktree layout. Lean toward repo-level key for the
-  allocator; group-by-worktree is orthogonal.
-- **Staleness cutoff**: should a week-old cross-project panel still
-  beat a fresh same-project one in pass 1? Probably yes; revisit if it
-  feels wrong.
-- **Process-dead detection**: a crashed session whose Stop hook never
-  fired keeps `ended=false` and so never reaps. Acceptable for now (it
-  just sits in the tray); future: a periodic `kill -0 <pid>` sweep
-  flipping `ended='process_dead'`.
-- **done→mini transition**: today this is also time-based. With the
-  allocator, mini is mostly cosmetic (the tray location is determined
-  by overflow). Leaving the time-based demotion alone for now; revisit
-  if it feels redundant.
-
-Replaces/refines these existing assertions in `docs/assertions.md`:
-- "On reload, panels whose `last_event_at` is more than 30 seconds old
-  are routed straight to the dock" — keep, but the allocator can pull
-  recent ones back if slots are empty.
-- "On reload, if the grid lands empty but the dock holds at least one
-  panel whose status is `live`, those live dock panels are
-  auto-restored" — subsumed by the allocator (live unpinned always
-  claim slots).
+A crashed session whose Stop hook never fired keeps `ended=false` and so
+never reaps. Acceptable for now (it just sits in the tray); future: a
+periodic `kill -0 <pid>` sweep flipping `ended='process_dead'`.
 
 ## Coalesce file ops — richer diff rendering
 Basic coalescing already lands (`coalesceFileOps()` in `pipeline.ts`
@@ -392,18 +205,14 @@ Remaining ideas:
 - Tool-mix heuristic ("mostly Bash on Docker files → container
   debugging") — cheap but signal/noise unclear; revisit if titles still
   feel stale in practice.
-- LLM-derived summary on a longer cadence (every ~N turns) — would
-  share infra with `session_summary.key_decisions` / the Stop-hook
-  `experimental.autoTitle` flow that already exists.
 - Layered title display ("opened: setup → now: bug") instead of
   replace-in-place. Cheap to try once we have stronger signals to layer.
 
 ## Universal object drag
 Today drag-and-drop is piecemeal: dragging is only wired up where we've
 explicitly opted in (grid reorder, mini→grid restore, mini panel ordering).
-A subagent in a nested tray can't be dragged anywhere; a done panel can't
-be picked up to reorder against live panels; ended panels can't be
-dragged into the trash; etc.
+A done panel can't be picked up to reorder against live panels; ended
+panels can't be dragged into the trash; etc.
 
 Goal: **any session in any state can be picked up as a drag source, and
 every plausible drop target accepts it pre-validation.** The drop site
@@ -413,17 +222,9 @@ expressible. This means:
 
 - Drag handle on every PanelCard regardless of nested / live / done / mini
   / ended / pinned state.
-- Drop targets: main grid (reorder + accept from anywhere), mini dock
-  (demote-to-tray), parent's nested subagent tray (re-dock a broken-out
-  subagent), trash button (move to bin), each individual panel header
-  (could mean "merge" or "open relative to" — future).
-- Common dataTransfer protocol: `text/brainhouse-panel` carries the id;
-  `text/brainhouse-panel-source` carries the origin region. Each target
-  validates source-vs-destination compatibility on drop.
-
-Side benefit: re-attaching a broken-out subagent could just be a drag
-back onto its parent's panel-subagents tray rather than a button click —
-discoverable once the universal mechanic exists.
+- Drop targets: mini dock (demote-to-tray, from the grid), trash button
+  (move to bin), each individual panel header (could mean "merge" or
+  "open relative to" — future).
 
 Open question: do we need a visual "ghost" preview at the drop target
 before commit, or is the existing native drag-image enough? Probably
@@ -451,8 +252,6 @@ Still open:
 - Rate-per-minute while live + per-project rollup ("~3M tokens in
   ~/src/foo this week"). Needs session_summary to carry the totals so
   the rollup survives panel reaping.
-- Cost estimates — need a model-pricing table; either hard-code (and
-  keep it stale) or pull from a maintained source.
 - Per-project budget prefs that flash the panel when crossed.
 - Foreign-hook overhead estimation (option #2 from the discussion):
   detect hook-injected text in the JSONL even when it's not from a
@@ -465,13 +264,10 @@ nodes for transforms, edges for the event/view-item kinds that flow
 through them, ideally in a format we can compose smaller diagrams out of
 to explain individual scenarios.
 
-Three flavors of increasing effort, all worth doing eventually:
+Two flavors of increasing effort, both worth doing eventually:
 
 1. Static Mermaid diagrams in `docs/`. Trivial. Reference doc.
-2. Live pipeline trace for a specific panel: which transform handled
-   each event, what view item came out. `preprocessEvents` would need a
-   trace mode that emits records alongside its outputs.
-3. Composable diagram-of-diagrams: each transform is a reusable node;
+2. Composable diagram-of-diagrams: each transform is a reusable node;
    build per-scenario explainers by snapping nodes together. Bigger
    engineering (probably d3 or react-flow); pays off when we want to
    explain a specific weird transcript.
@@ -575,12 +371,10 @@ event and see what the transforms produce at each cut. Cheap because
   already covers the transform debugging use case.
 
 ### Phase 3 preview
-Pairs naturally with "transforms-as-diagrams (#2 live pipeline trace)"
-above: once the scrubber exists, an event-by-event side panel showing
-"which transform handled this event, what items it pushed, what
-scratch state changed" is a small extension. The trace data is already
-within reach inside `runViewPipeline`; we'd just need to plumb a
-trace-recording option through the runner.
+Pairs naturally with the per-panel Trace tab
+(`client/src/components/TraceTab.tsx`): once the scrubber exists, an
+event-by-event side panel showing "which transform handled this event,
+what items it pushed, what scratch state changed" is a small extension.
 
 ## Schema / pipeline buildout
 Continue extending `preprocessEvents` to interpret newer record types as Claude Code adds them. Inventory current passthrough `meta` records (we already saw `custom-title`, `agent-name`, `subagent-meta`, `permission-mode`, `agent-color`, `pr-link`, `queue-operation`, `file-history-snapshot`, `attachment`, `last-prompt`) and decide which deserve first-class rendering.
@@ -685,8 +479,6 @@ Today the title bar shows one timer: live → elapsed-since-last-event, done/min
 → `+5m`. There are several others that could be useful, and they're each
 relevant in different states:
 
-- **Session start** — when the parent session was first spawned (wall-clock
-  or absolute).
 - **Last user prompt** — useful for "how long has the agent been working
   unattended since my last input?"
 - **Time in current state** — distinct from time-since-last-event. A live
@@ -744,9 +536,6 @@ message" — each gets a default level and is promotable/demotable. User can
 shift the global floor or pin specific types.
 
 Lightbox already exists (op-strip dual-view), so `full` view reuses it.
-First concrete instance: skill-load tool results (entire SKILL.md dumped
-inline today — should be a one-line chip with skill name + base dir,
-expandable to full).
 
 ## Time-series stat keeping for sparkline charts
 Today we only carry running totals per panel (lifetime `tokens`,
@@ -907,31 +696,6 @@ the one scalability cliff. Sketch: stream line-by-line (`readline`) and
 feed `scanLines` incrementally, or expose a per-file scan the CLI folds,
 so memory stays flat regardless of corpus size.
 
-## watcher: chokidar fd-per-file blow-up — RESOLVED (native watch backend)
-
-Confirmed empirically (2026-07-03): chokidar v4 with no `fsevents` on
-macOS opens **one file descriptor per watched file** (1700 files →
-1704 REG fds), so the transcript watcher's fd cost grew unbounded with
-accumulated transcript count. `narrowConfigDirRoot` (roots.ts) fixed the
-*acute* crash (prefs.roots pointed at the whole `~/.claude-*` config dirs,
-~10.6k files → fd-limit exhaustion → persistent `spawn EBADF` on ps/lsof).
-
-RESOLVED by `watchBackend.ts`: native recursive `fs.watch` per root on
-macOS/Windows (one FSEvents/RDCW handle per root — 1440 files now cost 4
-REG fds, was ~1440); chokidar kept as the fallback for Linux/other (inotify
-per-directory there, never the fd bomb — Linux is *semi-supported*).
-Consumers re-read from a persisted byte offset, so coarse/coalesced native
-events are harmless; a 30s reconcile scan (2-min window) backstops any
-dropped FSEvents.
-
-[DONE 2026-08-03] the `MAX_CONCURRENT_SPAWNS=1` gate + retry tuning
-in `processes/spawnQueue.ts` were built on a WRONG diagnosis (EBADF as a
-spawn-vs-spawn race; it was always watcher fd exhaustion). The predicted
-starvation became real: with a 1s ps tick + per-tick lsof:cwd, the
-`lsof:ports` sweep parked behind an unbounded FIFO forever and the Network
-view sat permanently empty. Gate relaxed to 4 permits; a persistent lsof
-failure now also logs (rate-limited) instead of dying silently.
-
 ## Scratchpad dirs: figure out whether/how to detect & support them
 
 Newer Claude Code sessions get a per-session scratchpad temp dir the
@@ -960,14 +724,11 @@ inside a beat doesn't bounce through the grid, and stagger mass
 transitions.
 
 Where it belongs: **mechanism in windease, policy here.** windease owns
-the per-window FSMs and transition tables — a generic "transition
-rate-limiter / coalescing window" knob (min dwell time per state,
-batched apply) is windowing bookkeeping and benefits any consumer.
-Brainhouse then just configures it (which events coalesce, dwell
-durations) rather than pre-filtering its own delta stream. If a
-windease release is far off, an interim client-side debounce at the
-delta→layout boundary (useDeltaStream → windease adapter) is the
-stopgap, kept thin enough to delete when the real knob lands.
+the per-window FSMs and has the knob (`ThrottlePolicy`: `dwell` per
+machine, `stagger`, `notifyMs`). Brainhouse then just configures it
+(which events coalesce, dwell durations) rather than pre-filtering its
+own delta stream; today it sets only `notifyMs`
+(`client/src/layout/store.ts`).
 
 ## Dock: prune dead sessions harder + group subtasks (2026-08-03)
 
@@ -1041,66 +802,24 @@ Fixes worth considering, roughly in order:
 The early-return comment reads `// already live`, which is also wrong for the
 binned case — it's "already resident", and residency is not visibility.
 
-## [HIGH] Kill browser-MCP subtrees belonging to long-idle sessions
+## [HIGH] Cap browser-MCP spawn at the MCP config
 
-Measured 2026-08-26 on this machine: **116 processes and 6.05 GB RSS** across
-`@playwright/mcp` and `chrome-devtools-mcp` server trees, held by **18 concurrent
-Claude Code sessions**, the oldest **4 days 22 hours** old. Three of those trees
-had also launched a real Chrome (~200 MB each, plus helpers). System memory was
-exhausted at the time — 134 MB free, 7.9 GB of 9.2 GB swap used — which is a UI
-performance problem, not just an accounting one.
-
-**Nothing is orphaned.** Zero of the 116 were reparented to launchd, and every one
-traced to a *live* `claude`. A sweep keyed on "parent is dead" finds nothing and
-frees nothing. The predicate has to be session idleness, not process parentage.
-
-Note the vocabulary collision before writing any of this: **reap** here means
-removing a panel from the UI. Nothing in the lifecycle kills a process. This item
-is about the second thing, and it should not be called reaping.
-
-The pieces already exist:
-
-- `server/src/processes/native.ts::listProcesses` returns `pid`, `ppid`,
-  `start_ts`, `comm`, `command` — enough to identify an MCP tree by its argv and
-  walk it to its owning `claude`.
-- `server/src/processes/native.ts::signalProcess` already sends TERM/KILL.
-- `server/src/processes/index.ts::ProcessTracker` already holds the tree the top
-  widget renders in sessions view.
-- Session idleness already drives the panel lifecycle (`session.ts`, the
-  `idleSeconds` = 60 live→done threshold).
-
-So this is a policy joining two things brainhouse already has, not new machinery.
-
-Designed 2026-08-26 as generic memory accounting rather than an MCP
-special case — see `docs/superpowers/specs/2026-08-26-process-memory-accounting-design.md`.
-RSS on every process row, a subtree-rollup column in the top widget, and a
-header banner totaling RSS under sessions idle past a threshold, which filters
-the list for the existing batch-kill. Surface-only: brainhouse never kills on
-its own. Rows serving a listening port get a warning glyph rather than being
-excluded from the total.
+Sessions launch `@playwright/mcp` and `chrome-devtools-mcp` servers they
+never browse with: on 2026-08-26, **116 processes and 6.05 GB RSS** held by
+18 live sessions, none of them orphaned. The top widget's RSS column and
+reclaimable-memory banner clean that up by hand
+(`docs/superpowers/specs/2026-08-26-process-memory-accounting-design.md`).
 
 Still open and NOT in that spec: capping browser-MCP spawn at the MCP config so
 sessions stop launching servers they never browse with. That prevents the sprawl
 instead of cleaning it up, and is the better fix — do it too.
 
-Tested 2026-08-26, which the spec's batch-kill depends on: TERM to the four
+Tested 2026-08-26, which the banner's batch-kill depends on: TERM to the four
 `@playwright/mcp` processes under a 4-day-old `claude --continue` left that
 session running (state `S+`) and it did not respawn them. Killing under a live
 session is therefore safe for the session itself. Still unknown: what that
 session does when it *next* reaches for a browser tool — whether the harness
-reconnects on demand or the call just fails. Worth knowing before the button
-ships, since that is the case a user will hit.
-
-A manual sweep the same day — TERM to every browser-MCP tree except the current
-session's, plus three idle automation Chrome instances — took the population from
-102 processes / 5.41 GB to 5 / 0.21 GB. System free memory went 47% → 54%, swap
-in use 7.9 GB → 6.7 GB. `WindowServer` did not move (94% before and after) — that
-is the standing cost of this machine's five displays (four 6016×3384 @ 120 Hz plus
-the built-in XDR, ~9.8 Gpx/s of compositing), not a fault to chase. This item
-should not claim it.
-
-The existing `kill -0 <pid>` sweep idea under "Slot allocator" is a different
-thing — it detects sessions that ended without a Stop hook. Don't merge them.
+reconnects on demand or the call just fails.
 
 ## HUD mode + question tagger (2026-08-27)
 

@@ -1,9 +1,9 @@
 # Handoff — windease support for a rebuilt brainhouse UI
 
-For whoever picks up the brainhouse UI rewrite. Records what was established
-about the layout library underneath it and the UI decisions made along the
-way. No brainhouse code was written. Three windease gaps found here were
-fixed and merged — see *Shipped* below.
+For whoever picks up the brainhouse UI rewrite, which is planned but not
+imminent (2026-12-24). Records what was established about the layout library
+underneath it and the UI decisions made along the way. No brainhouse code was
+written.
 
 **The question actually being answered:** whether windease supports the kind
 of dashboard brainhouse wants — one that rearranges itself constantly, with
@@ -33,12 +33,6 @@ Anti-thrash levers, all in `ThrottlePolicy` (`src/throttle.ts:36`):
 once — the most valuable one for a busy wall; `notifyMs` coalesces write
 bursts per frame; `dwell` gates lifecycle/transit/focus transitions.
 
-**What windease does not have:** coordinate placement. There is no `(col,
-row)` placement key — position is order, and `span` is the only per-item
-placement input. `TODO.md:67` puts fixed cells behind unbuilt variable-cell
-layout. Fine for a system-arranged dashboard; wrong tool for a
-user-parks-tiles canvas.
-
 ## Copy `~/src/portfolio`, not the 1.0 client
 
 `src/components/TileWorkspace.tsx` + `src/lib/tileLayout.ts` are a working
@@ -60,27 +54,11 @@ precedent for exactly this shape — one `gridStrategy` container, one flat
 **The one hack, now obsolete.** `planTileGrid` runs `gridStrategy.layout()`
 twice — once at a throwaway `PROBE_HEIGHT` to discover the row count, then for
 real — because windease lays into a fixed viewport and the grid would not
-report its tiling. `gridTiling` (below) does now, so that probe is dead code
-waiting to be removed. It was a *content-sized grid* problem either way: panes
-wanting content sizing use `hints.sizing.h`, which brainhouse's shell already
+report its tiling. `gridTiling(items, options)` does now (windease 2.0.0), so
+that probe is dead code waiting to be removed. It was a *content-sized grid*
+problem either way: panes wanting content sizing use `hints.sizing.h`, which brainhouse's shell already
 does for the topbar and processes widget (`client/src/layout/store.ts`), and
 the design below has no content-sized grid at all.
-
-## Shipped
-
-Three windease fixes landed on `main` (`e05f672`, unpushed) while establishing
-the above:
-
-- **`gridTiling(items, options)`** returns the columns and rows a config
-  produces, with no container and no layout pass — grid resolves its whole
-  tiling before it ever reads the container. **Portfolio's probe in
-  `planTileGrid` can now be deleted**; that is a live follow-up, not done.
-- **`LayoutStrategy.configConflicts`** — `ContainerHost` now traces keys that
-  cancel each other and keys another key's branch never reads. Grid declares
-  five; `cols` silently killing `maxCols`, `rows` and `orientation` used to be
-  invisible.
-- **`updateContainerConfig` compares by value**, so a host recomputing config
-  from a `ResizeObserver` no longer emits and notifies on every tick.
 
 ## UI direction agreed (provisional)
 
@@ -136,21 +114,16 @@ the later ones can land into an empty region without blocking the shell.
 1. **Shell + attention model + priority grid** — blocked on the job model.
 2. **Artifact surfacing** — extract every artifact a session produces, store
    it, render it inline. The largest piece, and the thing most wanted.
-3. **Search + recently-closed** — what makes deleting the dock safe.
+3. **Recently-closed** — with transcript search (built 2026-10-08), what
+   makes deleting the dock safe.
 4. **Job model** — listed last but blocks (1); may belong inside it.
 
 ## Traps
 
-- Both repos are on `main`. windease has the fixes committed and **unpushed**
-  (9 commits ahead of origin, 8 of them predating this work). brainhouse has
-  a large uncommitted working tree that is **not** from this work — only
-  `HANDOFF.md` and two `.gitignore` lines are.
-- Another session commits to windease concurrently; `main` moved mid-session.
 - Brainstorm mockups are in `.superpowers/brainstorm/` (added to
   `.gitignore` this session). `sections.html` and `regions.html` show the
   options that were chosen between.
-- Both chezmoi trees have an unpushed commit from this session (a status-line
-  handoff badge, unrelated to the above): `~/.local/share/chezmoi` `13b1713`
-  and `~/.local/share/chezmoi-pw` `f51bfa6`.
-- brainhouse runs windease 1.3; portfolio pins `^1.2.1`. Check before
-  assuming a pattern transfers.
+- `~/.local/share/chezmoi-pw` had an unpushed commit from this session (a
+  status-line handoff badge, `f51bfa6`, unrelated to the above).
+- brainhouse runs windease 2.3; portfolio pinned `^1.2.1` when this was
+  written. Check before assuming a pattern transfers.

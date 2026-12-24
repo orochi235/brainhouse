@@ -127,9 +127,8 @@ The terminal window/tab title should also visibly change to
      `registry/*.json:tty`. Terminal-agnostic but more fragile.
 - **Brainhouse fold-in.** Right now the register/unregister scripts are
   standalone. Brainhouse already owns a hook dispatcher
-  (`hooks/dispatcher.mjs`); these could move under it once we have a
-  `SessionStart` / `SessionEnd` route there, eliminating the two extra hook
-  invocations.
+  (`hooks/dispatcher.mjs`), with `SessionStart` and `SessionEnd` routes;
+  these could move under it, eliminating the two extra hook invocations.
 - **Multi-pane terminals (tmux).** If a single terminal window hosts
   multiple Claude sessions via tmux panes, the window title only reflects
   the active pane's title — which is fine for focus, but the title may
@@ -142,10 +141,3 @@ The terminal window/tab title should also visibly change to
 - **No teardown on Hammerspoon reload.** Re-`require`-ing the module leaks
   the previous `hs.window.filter` subscriptions. Cosmetic; restart
   Hammerspoon if it starts behaving oddly during iteration.
-
-## History
-
-Drafted 2026-05-21. Originals were written into `~/bin/` and
-`~/.hammerspoon/` first, then relocated here as the canonical home. Install
-recipe updated to load in-place from this directory so the repo copy is
-authoritative.
