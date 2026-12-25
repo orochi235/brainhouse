@@ -286,6 +286,7 @@ async function main() {
   // purple diamond status glyph. No synthetic account_label — brainhouse isn't
   // a Claude account, and the chip would mislead.
   tracker.registerSelf(null, 'brainhouse', readBrainhouseVersion());
+  if (store) tracker.learnProjects(store.sessionCwds());
   // Walk transcripts + prime process discovery. startWatching replays hook
   // events and runs the first process tick before the slow walk so quiet-but-
   // alive sessions surface as live (see its body for ordering rationale).

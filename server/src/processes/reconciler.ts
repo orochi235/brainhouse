@@ -1,4 +1,6 @@
 import { homedir } from 'node:os';
+import path from 'node:path';
+import { findRepoRoot } from '../session.js';
 import type { PsRow } from './native.js';
 import { detectRuntimeFromPath, detectRuntimeFromArgv } from './runtime.js';
 import { detectFrameworkFromArgv, readPackageVersion } from './framework.js';
@@ -44,10 +46,11 @@ export interface ProcessRow {
    * scratch dirs. Keying on the repo root — not the session's working
    * subdir — keeps the chip's label + hash color stable and in sync with
    * the project widget, so a session run from a subdir (or adding a deeper
-   * same-repo session) can't reshuffle it. Set either because multiple
-   * sessions share the cwd (ambiguous) or because the process's cwd is
-   * inside a known project root but no session is an exact match. The UI
-   * shows this as a project chip in the Session column when session_id is
+   * same-repo session) can't reshuffle it. Without a session it is set
+   * because several share the cwd (ambiguous) or because the cwd is inside a
+   * repo some past session worked in ({@link Reconciler.learnProject}). The
+   * second is about the directory, not the process, so such a row stays
+   * `discovered`. The UI shows this as a project chip in the Session column when session_id is
    * null. */
   project: string | null;
   /** `.hued` background for {@link project}, stamped by the tracker each tick
@@ -123,6 +126,8 @@ export class Reconciler {
   private sessions = new Map<string, SessionInfo>();
   /** Consecutive ticks a registered session's own process has been absent. */
   private sessionMissingTicks = new Map<string, number>();
+  /** Root of every repo a Claude session has worked in, live or not. */
+  private projectRoots = new Set<string>();
   private intents = new Map<string, BashIntent[]>();
   private rows = new Map<string, ProcessRow>();
   private missingTicks = new Map<string, number>();
@@ -148,6 +153,25 @@ export class Reconciler {
   registerSession(sessionId: string, info: SessionInfo) {
     this.sessions.set(sessionId, info);
     this.sessionMissingTicks.delete(sessionId);
+    this.learnProject(info.repoRoot);
+  }
+
+  /** Remember a repo, so a process running in it can name its project with no
+   * session there. A home directory that is itself a repo would claim nearly
+   * every process. */
+  learnProject(repoRoot: string | null | undefined) {
+    if (repoRoot && repoRoot !== HOME) this.projectRoots.add(repoRoot);
+  }
+
+  /** The known project `cwd` is in: the nearest one around it, or the one it is
+   * a worktree of. */
+  private projectAround(cwd: string): string | null {
+    for (let dir = cwd; ; dir = path.dirname(dir)) {
+      if (this.projectRoots.has(dir)) return dir;
+      if (dir === path.dirname(dir)) break;
+    }
+    const root = findRepoRoot(cwd);
+    return root && this.projectRoots.has(root) ? root : null;
   }
 
   /** Stamp brainhouse's own pid + descendants with a synthetic label.
@@ -263,6 +287,10 @@ export class Reconciler {
         this.rows.set(processId, row);
       }
 
+      // A project read off the cwd alone gives way to anything a session says.
+      const projectByCwd = row.provenance === 'discovered' ? row.project : null;
+      if (row.provenance === 'discovered') row.project = null;
+
       const sid = sessionOf.get(p.pid) ?? row.session_id;
       if (sid && !row.session_id) {
         row.session_id = sid;
@@ -345,6 +373,12 @@ export class Reconciler {
             if (row.provenance === 'discovered') row.provenance = 'heuristic';
           }
         }
+      }
+
+      if (row.provenance === 'discovered') {
+        const cwd = cwdLookup?.(p.pid);
+        // No cwd is a failed lookup as often as not, so the last answer stands.
+        row.project = cwd ? this.projectAround(cwd) : projectByCwd;
       }
 
       // Intent matching (only if not already hooked)

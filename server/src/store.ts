@@ -519,6 +519,18 @@ export class Store {
     this.db.prepare('DELETE FROM panels WHERE id = ?').run(id);
   }
 
+  /** Every directory a session has run in, reaped or not. */
+  sessionCwds(): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT cwd FROM panels WHERE cwd <> ''
+         UNION
+         SELECT cwd FROM session_summary WHERE cwd <> ''`,
+      )
+      .all() as Array<{ cwd: string }>;
+    return rows.map((r) => r.cwd);
+  }
+
   // ---- events_index (windowed event log) ----
 
   recordEvent(row: EventIndexRow): void {

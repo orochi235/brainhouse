@@ -95,6 +95,15 @@ describe('Store', () => {
     expect(store.allIntentions()).toEqual([]);
   });
 
+  it('sessionCwds lists each directory once, for reaped sessions too', () => {
+    store.materializeSession(summary({ session_id: 's1', cwd: '/a' }));
+    store.materializeSession(summary({ session_id: 's2', cwd: '/a' }));
+    store.materializeSession(summary({ session_id: 's3', cwd: null }));
+    store.upsertPanel(panel({ id: 's4', cwd: '/b' }));
+    store.upsertPanel(panel({ id: 's5', cwd: '' }));
+    expect(store.sessionCwds().sort()).toEqual(['/a', '/b']);
+  });
+
   describe('intentions', () => {
     it('upsert + get round-trips booleans correctly', () => {
       store.upsertIntentions(intentions({ pinned: true, wide: true, user_mini: true }));

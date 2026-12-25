@@ -264,6 +264,12 @@ UI/server is meant to uphold. New entries go at the bottom.
   directory from `discovered` to `heuristic`, which drags host-wide
   listeners (Steam, Dropbox, Music) into the top widget's Network view
   even with Show-all off.
+- A process no session can claim still names its project when its `cwd` is
+  inside, or in a worktree of, a repo any Claude session has worked in. The
+  known repos come from the persisted panels and session summaries at startup
+  and from each `session_pid` record after that, never `$HOME` itself. The
+  row stays `discovered`, so a portless process gains no row from it, and
+  anything a session says about the row replaces it.
 - A panel whose title was explicitly set via `/rename` (any non-
   suppressed `custom-title` meta record) carries `manually_renamed:
   true` on its DTO and renders a `❖` (U+2756) glyph immediately before

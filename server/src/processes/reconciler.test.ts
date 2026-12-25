@@ -140,6 +140,70 @@ describe('Reconciler', () => {
     expect(row?.provenance).toBe('discovered');
   });
 
+  describe('a process in a repo with no session in it', () => {
+    const inDir = (dir: string) => (pid: number) => (pid === 200 ? dir : null);
+    const vite = baseProc({ pid: 200, command: 'node vite', start_ts: 0 });
+    const claude = baseProc({ pid: 50, command: 'claude' });
+
+    it('names the project of a past session, and stays discovered', () => {
+      const r = new Reconciler();
+      r.registerSession('s1', { pid: 50, cwd: '/repo/client', repoRoot: '/repo' });
+      r.tick([claude], 5);
+      r.unregisterSession('s1');
+      r.tick([vite], 6, inDir('/repo/server/src'));
+      const row = r.getRow('p_local_200_0');
+      expect(row).toMatchObject({ project: '/repo', session_id: null, provenance: 'discovered' });
+      // Portless: a project alone must not bring every editor and shell in the
+      // repo into the panel.
+      expect(r.getQualifyingRows().map((q) => q.pid)).not.toContain(200);
+    });
+
+    it('takes the nearest known repo around it', () => {
+      const r = new Reconciler();
+      r.learnProject('/src');
+      r.learnProject('/src/app');
+      r.tick([vite], 5, inDir('/src/app/lib'));
+      expect(r.getRow('p_local_200_0')?.project).toBe('/src/app');
+      r.tick([vite], 6, inDir('/src/apple'));
+      expect(r.getRow('p_local_200_0')?.project).toBe('/src');
+      r.tick([vite], 7, () => null);
+      expect(r.getRow('p_local_200_0')?.project).toBe('/src');
+      r.tick([vite], 8, inDir('/elsewhere'));
+      expect(r.getRow('p_local_200_0')?.project).toBeNull();
+    });
+
+    it('names no project for the home directory', () => {
+      const r = new Reconciler();
+      r.learnProject(homedir());
+      r.tick([vite], 5, inDir(`${homedir()}/Downloads`));
+      expect(r.getRow('p_local_200_0')?.project).toBeNull();
+    });
+
+    it('is handed to a session that starts there', () => {
+      const r = new Reconciler();
+      r.learnProject('/repo');
+      r.tick([vite], 5, inDir('/repo'));
+      r.registerSession('s1', { pid: 50, cwd: '/repo', repoRoot: '/repo' });
+      r.tick([claude, vite], 6, inDir('/repo'));
+      expect(r.getRow('p_local_200_0')).toMatchObject({
+        session_id: 's1',
+        project: '/repo',
+        provenance: 'heuristic',
+      });
+    });
+
+    it('takes its session\'s project over the one its cwd is in', () => {
+      const r = new Reconciler();
+      r.learnProject('/other');
+      const child = { ...vite, ppid: 50 };
+      r.tick([claude, child], 5, inDir('/other'));
+      expect(r.getRow('p_local_200_0')?.project).toBe('/other');
+      r.registerSession('s1', { pid: 50, cwd: '/repo', repoRoot: '/repo' });
+      r.tick([claude, child], 6, inDir('/other'));
+      expect(r.getRow('p_local_200_0')).toMatchObject({ session_id: 's1', project: '/repo' });
+    });
+  });
+
   it('a home-directory repo does not count as a project boundary', () => {
     const r = new Reconciler();
     // A dotfiles repo at $HOME gives the session a repo_root, but it's the

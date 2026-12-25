@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ProcessTracker } from './index.js';
@@ -38,6 +38,40 @@ describe('ProcessTracker', () => {
       t.handleHookRecord({ kind: 'session_pid', session_id: 's1', pid: 50, cwd: dir } as any);
       await t.tickOnce();
       expect(rows[0]?.project_theme_bg).toBe('#fa8072');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('learns the repos past sessions ran in, worktrees included', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'bh-learn-'));
+    try {
+      const repo = path.join(dir, 'app');
+      await mkdir(path.join(repo, '.git'), { recursive: true });
+      await mkdir(path.join(repo, 'client'));
+      const cwds = new Map([
+        [100, path.join(repo, 'server')],
+        [101, path.join(dir, 'app-wt', 'feature')],
+        [102, dir],
+      ]);
+      const t = new ProcessTracker({
+        listProcesses: async () =>
+          [...cwds.keys()].map((pid) => ({
+            pid, ppid: 1, start_ts: 0, rss_kb: 0, comm: 'node', command: 'node x',
+          })),
+        listListeningPorts: async () =>
+          [...cwds.keys()].map((pid) => ({
+            pid, ports: [{ proto: 'TCP' as const, addr: '127.0.0.1', port: pid }],
+          })),
+        listCwds: async () => cwds,
+        now: () => 10,
+      });
+      t.addSubscriber();
+      t.learnProjects([path.join(repo, 'client'), '/no/such/dir']);
+      await t.tickOnce();
+      await t.maybeSweepPorts();
+      const projects = new Map(t.snapshot().map((r) => [r.pid, r.project]));
+      expect(projects).toEqual(new Map([[100, repo], [101, repo], [102, null]]));
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

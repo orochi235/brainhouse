@@ -70,6 +70,12 @@ export class ProcessTracker extends EventEmitter {
     this.rec.registerSelf(process.pid, label, framework, version);
   }
 
+  /** Take in the directories past sessions ran in, so processes still running
+   * in those repos keep their project chip. */
+  learnProjects(sessionCwds: Iterable<string>) {
+    for (const cwd of sessionCwds) this.rec.learnProject(findRepoRoot(cwd));
+  }
+
   snapshot(): ProcessRow[] { return this.rec.getQualifyingRows(); }
 
   /** Session ids that currently have at least one live (qualifying) process
