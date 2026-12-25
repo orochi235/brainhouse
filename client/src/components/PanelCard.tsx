@@ -1336,8 +1336,23 @@ function ThinkingIndicator({ started }: { started: number }) {
 }
 
 function PanelLightboxContent({ panel }: { panel: PanelState }) {
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  // The lightbox scrolls, not its content.
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const { mergedEvents, onScroll } = useScrollBackfill({
+    bodyRef: scrollerRef,
+    panelId: panel.id,
+    liveEvents: panel.events,
+    hasMore: panel.event_count > panel.events.length,
+  });
+  useEffect(() => {
+    const scroller = contentRef.current?.closest<HTMLElement>('.lightbox-inner') ?? null;
+    scrollerRef.current = scroller;
+    scroller?.addEventListener('scroll', onScroll);
+    return () => scroller?.removeEventListener('scroll', onScroll);
+  }, [onScroll]);
   return (
-    <>
+    <div ref={contentRef}>
       <TruncationTooltip text={panel.title}>
         <h3 className="lightbox-title">
           {panel.manually_renamed && (
@@ -1352,8 +1367,8 @@ function PanelLightboxContent({ panel }: { panel: PanelState }) {
           {renderInlineCode(panel.title)}
         </h3>
       </TruncationTooltip>
-      <EventList events={panel.events} cwd={panel.cwd} />
-    </>
+      <EventList events={mergedEvents} cwd={panel.cwd} />
+    </div>
   );
 }
 

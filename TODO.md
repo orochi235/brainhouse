@@ -44,9 +44,9 @@ Verified live: server re-parses the on-disk JSONL and returns the
 correct older slice; the client hook fires on scroll-to-top.
 
 Known gap:
-- **Other scroll surfaces.** Only PanelCard's main body is wired. The
-  broken-out/expanded view and TraceTab reuse `EventList` with their own
-  scroll containers — replicate the `useScrollBackfill` wiring there.
+- **TraceTab.** It lists the loaded events only. Loading older ones there
+  also needs them traced: the trace covers just what the panel's pipeline
+  pass was given, so they would all read as unmatched.
 
 ## Timeline view — follow-ups
 

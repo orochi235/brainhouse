@@ -984,3 +984,6 @@ UI/server is meant to uphold. New entries go at the bottom.
   never the wall clock, and short of the end the session shows as still live.
   `?at=<n>` keeps the cut across a reload of a `?replay=` path. A dropped file
   has no address to come back to.
+- **A panel opened in the lightbox scrolls back past the live window,** like
+  the panel itself: nearing the top loads older events from the transcript
+  and keeps the reader's place.

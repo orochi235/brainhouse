@@ -1,10 +1,13 @@
 import type { Event } from '@server/parser.ts';
 import { emptyPanelTokens } from '@server/tokens.ts';
-import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { LightboxProvider } from '../lib/lightbox.tsx';
 import type { PanelState } from '../useDeltaStream.ts';
 import { PanelCard } from './PanelCard.tsx';
+
+const historyQuery = vi.hoisted(() => vi.fn());
+vi.mock('../trpc.ts', () => ({ trpc: { panelHistory: { query: historyQuery } } }));
 
 let uid = 0;
 function ev<K extends Event['kind']>(
@@ -58,6 +61,44 @@ function renderPanel(p: PanelState) {
     </LightboxProvider>,
   );
 }
+
+describe('panel opened in the lightbox', () => {
+  it('loads older events when scrolled near the top, keeping the place', async () => {
+    historyQuery.mockResolvedValue({
+      events: [ev('assistant_text', { text: 'an older answer' })],
+      hasMore: false,
+    });
+    const latest = ev('assistant_text', { text: 'the latest answer' });
+    const { container } = renderPanel(panel({ event_count: 2, events: [latest] }));
+    fireEvent.click(screen.getByTitle('Open in lightbox'));
+    const scroller = container.querySelector<HTMLElement>('.lightbox-inner');
+    if (!scroller) throw new Error('no lightbox');
+    // As tall as the events it shows.
+    const height = () => scroller.querySelectorAll('.bubble-row, .event').length * 1000;
+    const initial = height();
+    expect(initial).toBeGreaterThan(0);
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: height },
+      clientHeight: { value: 500 },
+    });
+
+    scroller.scrollTop = 400;
+    fireEvent.scroll(scroller);
+    expect(historyQuery).not.toHaveBeenCalled();
+
+    scroller.scrollTop = 100;
+    await act(async () => {
+      fireEvent.scroll(scroller);
+    });
+    expect(historyQuery).toHaveBeenCalledExactlyOnceWith({
+      panelId: 'p1',
+      beforeUuids: [latest.uuid],
+      limit: 500,
+    });
+    expect(scroller.textContent).toMatch(/an older answer.*the latest answer/s);
+    expect(scroller.scrollTop).toBe(100 + height() - initial);
+  });
+});
 
 describe('<PanelCard>', () => {
   it('renders the panel title', () => {
