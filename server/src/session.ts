@@ -1587,6 +1587,8 @@ export class SessionStore {
     provenance: PanelEndedProvenance | 'idle_timeout' | 'never',
   ): void {
     if (!this.store) return;
+    // A hydrated panel holds nothing until its transcript is read again.
+    if (panel.events.length === 0 && this.store.getSession(panel.id)) return;
     this.store.materializeSession(buildSessionSummary(panel, provenance, this.clock()));
   }
 }

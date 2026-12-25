@@ -1224,6 +1224,29 @@ describe('SessionStore', () => {
       store.close();
     });
 
+    it("a restarted server doesn't replace a session's summary with an empty one", () => {
+      const store = Store.open(':memory:');
+      const clock = new FakeClock(10_000);
+      const before = new SessionStore({ store, clock: clock.now });
+      before.apply(ev('assistant_text', { payload: { text: 'done' } }));
+      before.recordSessionEnd('S', 'hook_stop');
+      const summary = store.getSession('S');
+      expect(summary?.event_count).toBe(1);
+
+      // The hydrated panel has no events until its transcript is read again,
+      // and the hooks are replayed first.
+      const after = new SessionStore({ store, clock: clock.now });
+      after.hydrate();
+      after.recordSessionEnd('S', 'hook_stop');
+      after.markEnded('S', 'hook_session_end');
+      expect(store.getSession('S')).toEqual(summary);
+
+      after.apply(ev('assistant_text', { uuid: 'u1', payload: { text: 'a' } }));
+      after.apply(ev('assistant_text', { uuid: 'u2', payload: { text: 'b' } }));
+      after.recordSessionEnd('S', 'hook_stop');
+      expect(store.getSession('S')?.event_count).toBe(2);
+    });
+
     it('markEnded materializes a session_summary with the supplied provenance', () => {
       const store = Store.open(':memory:');
       const sess = new SessionStore({ clock: () => 1000, store });

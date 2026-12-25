@@ -711,6 +711,10 @@ UI/server is meant to uphold. New entries go at the bottom.
   here" surface. Per-row tokens for historical rows are 0 (session
   summary doesn't store the total) and the widget-level token + file
   stats remain in-memory-only.
+- **A restart never empties a session's summary.** The replayed hooks end
+  turns and sessions before their transcripts are read again, when a panel
+  holds no events, so a panel without events leaves an existing
+  `session_summary` row alone.
 - **Ephemeral UI state** — drag-hover ghosts, lightbox open/closed,
   scroll positions — lives in component state or `sessionStorage` and
   doesn't outlive the tab.
