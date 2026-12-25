@@ -17,6 +17,17 @@ import type { PeerIdentity } from './peerRegistry.js';
 import type { EventIndexRow, PanelRow, SessionSummaryRow, Store } from './store.js';
 import { aiTitleOf } from './titler.js';
 
+const repoRootCache = new Map<string, string | null>();
+const REPO_ROOT_CACHE_MAX = 5_000;
+function cacheRepoRoot(cwd: string, root: string | null): string | null {
+  if (repoRootCache.size >= REPO_ROOT_CACHE_MAX) {
+    const oldest = repoRootCache.keys().next().value;
+    if (oldest !== undefined) repoRootCache.delete(oldest);
+  }
+  repoRootCache.set(cwd, root);
+  return root;
+}
+
 /**
  * Walk up `cwd` looking for the closest `.git` and return the repo it belongs
  * to. Used to stamp `repo_root` on a panel so widgets can group every session
@@ -32,7 +43,6 @@ import { aiTitleOf } from './titler.js';
  * new panel. Returns `null` when no `.git` is found before the
  * filesystem root (e.g. a scratch directory, `/tmp`, etc.).
  */
-const repoRootCache = new Map<string, string | null>();
 export function findRepoRoot(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
   const cached = repoRootCache.get(cwd);
@@ -45,10 +55,7 @@ export function findRepoRoot(cwd: string | null | undefined): string | null {
       if (existsSync(git)) {
         const s = statSync(git);
         const root = s.isDirectory() ? cur : s.isFile() ? (mainCheckoutOf(git) ?? cur) : null;
-        if (root) {
-          repoRootCache.set(cwd, root);
-          return root;
-        }
+        if (root) return cacheRepoRoot(cwd, root);
       }
     } catch {
       // Permission errors or transient fs issues: just stop walking.
@@ -61,9 +68,7 @@ export function findRepoRoot(cwd: string | null | undefined): string | null {
   // A sibling-dir worktree that has since been deleted leaves nothing to walk;
   // its path still names the repo beside it.
   const sibling = cwd.match(/^(.*)-(?:wt|worktrees)\/[^/]+(?:\/|$)/)?.[1];
-  const root = sibling ? findRepoRoot(sibling) : null;
-  repoRootCache.set(cwd, root);
-  return root;
+  return cacheRepoRoot(cwd, sibling ? findRepoRoot(sibling) : null);
 }
 
 /** Main checkout of a linked worktree, from its `.git` file. Null when the file

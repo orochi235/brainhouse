@@ -380,6 +380,24 @@ describe('TranscriptWatcher', () => {
       store.close();
     });
 
+    it('forgets a deleted file, so one written in its place is read whole', async () => {
+      const store = Store.open(':memory:');
+      const f = path.join(dir, 'sess-d.jsonl');
+      writeFileSync(f, `${JSON.stringify(record('u1', 'a long first line', 'sess-d'))}\n`);
+      const w = new TranscriptWatcher([dir], sink, { bootstrapAgeSeconds: 10_000, store });
+      await w.start({ watch: false });
+
+      await rm(f);
+      await w.processPath(f);
+      expect(store.getBootstrapOffset(f)).toBeNull();
+
+      events.length = 0;
+      writeFileSync(f, `${JSON.stringify(record('u2', 'new', 'sess-d'))}\n`);
+      await w.processPath(f);
+      expect(events.map((e) => e.uuid)).toEqual(['u2:0']);
+      store.close();
+    });
+
     it('bypasses the bootstrapAgeSeconds cutoff for files that have a saved offset', async () => {
       const store = Store.open(':memory:');
       const f = path.join(dir, 'ancient.jsonl');

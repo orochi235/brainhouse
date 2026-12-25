@@ -17,7 +17,7 @@
  * Linux in Node 20.13+ and still carries caveats, so we don't rely on it there.
  *
  * The consumer contract is deliberately minimal — `onEvent(absPath)` on any
- * add/change — because both callers re-read the file from a persisted byte
+ * add/change/removal — because both callers re-read the file from a persisted byte
  * offset. That makes duplicate or coalesced events harmless (a re-read past EOF
  * is a no-op), which is what lets the coarse native events stand in for
  * chokidar's per-file precision.
@@ -34,7 +34,8 @@ export interface WatchOptions {
   /** Watch nested subdirectories. Transcript roots need this (projects hold
    * per-cwd subdirs + subagent dirs); the flat hook-events dir does not. */
   recursive: boolean;
-  /** Fired with an absolute path on every add/change under a root. */
+  /** Fired with an absolute path on every add/change/removal of a file under a
+   * root. A path that no longer exists is how a removal shows. */
   onEvent: WatchEventHandler;
   /**
    * Native-backend safety net (the "periodically scan for activity" backstop):
@@ -193,7 +194,7 @@ function startChokidarWatcher(roots: string[], opts: WatchOptions): Watcher {
     ...opts.chokidarOptions,
   });
   const handle = (p: string) => opts.onEvent(p);
-  watcher.on('add', handle).on('change', handle);
+  watcher.on('add', handle).on('change', handle).on('unlink', handle);
   const ready = new Promise<void>((resolve) => watcher.once('ready', () => resolve()));
   return {
     ready,

@@ -53,6 +53,20 @@ describe.each(backends)('startWatcher (%s backend)', (backend) => {
     await waitFor(() => hits.some((p) => path.resolve(p) === path.resolve(f)));
   });
 
+  it('emits when a file is removed', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'wb-'));
+    const f = path.join(dir, 'gone.jsonl');
+    await writeFile(f, 'x\n');
+    const hits: string[] = [];
+    w = startWatcher([dir], { recursive: true, backend, onEvent: (p) => hits.push(p) });
+    await w.ready;
+    await new Promise((r) => setTimeout(r, 150)); // let any FSEvents replay of the write flush
+    hits.length = 0;
+
+    await rm(f);
+    await waitFor(() => hits.some((p) => path.resolve(p) === path.resolve(f)));
+  });
+
   it('emits for nested files when recursive', async () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'wb-'));
     const hits: string[] = [];

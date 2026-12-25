@@ -36,15 +36,9 @@ Remaining smaller items, none currently painful:
 
 ## Memory-leak hunt — remaining items
 
-Still open (smaller, real growers — confirmed by audit + heap profiling):
+Still open:
 - Harden the `useDeltaStream` `onError → offline` path (tRPC v11
   auto-reconnects, so defensive only).
-- **Server-side slow growers** (still open): `session.ts` `repoRootCache`,
-  `watcher.ts` `offsets`, and `reconciler.ts` session-keyed maps only
-  shrink on clean `session_end`.
-
-The clean prune pattern to copy is `lib/hiddenPanels.ts` (prunes all its
-per-panel refs against the live panel set every render).
 
 ## Lazy scroll-back — follow-ups
 

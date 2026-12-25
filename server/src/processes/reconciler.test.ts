@@ -169,6 +169,36 @@ describe('Reconciler', () => {
     expect(r.getRow('p_local_100_1')).toBeUndefined();
   });
 
+  it('reports the row a recycled PID replaces as deleted', () => {
+    const r = new Reconciler();
+    r.registerSession('s1', { pid: 50, cwd: '/p' });
+    const claude = baseProc({ pid: 50 });
+    r.tick([claude, baseProc({ pid: 100, ppid: 50, start_ts: 1 })], 5);
+    const { upserts, deletes } = r.tick([claude, baseProc({ pid: 100, ppid: 50, start_ts: 2 })], 6);
+    expect(upserts.map((u) => u.process_id)).toContain('p_local_100_2');
+    expect(deletes).toEqual(['p_local_100_1']);
+  });
+
+  it('keeps a transcript path while its session or one of its processes lives', () => {
+    const r = new Reconciler();
+    r.setTranscriptPath('never-registered', '/t/x.jsonl');
+    r.registerSession('s1', { pid: 50, cwd: '/p' });
+    r.setTranscriptPath('s1', '/t/s1.jsonl');
+    const claude = baseProc({ pid: 50, command: 'claude' });
+    const vite = baseProc({ pid: 100, ppid: 50, command: 'node vite' });
+    r.tick([claude, vite], 5);
+    expect(r.getTranscriptPath('never-registered')).toBeUndefined();
+
+    r.unregisterSession('s1');
+    r.tick([{ ...vite, ppid: 1 }], 6);
+    expect(r.getTranscriptPath('s1')).toBe('/t/s1.jsonl');
+
+    const other = baseProc({ pid: 9, command: 'zsh' });
+    r.tick([other], 7);
+    r.tick([other], 8);
+    expect(r.getTranscriptPath('s1')).toBeUndefined();
+  });
+
   it('retroactive attribution: orphaned descendant stays linked after reparenting', () => {
     const r = new Reconciler();
     r.registerSession('s1', { pid: 50, cwd: '/p' });

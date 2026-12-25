@@ -141,8 +141,7 @@ export class TranscriptWatcher {
     if (!classifyPath(absPath)) return;
     if (!existsSync(absPath)) return;
     const run = async () => {
-      this.offsets.delete(absPath);
-      this.store?.deleteBootstrapOffset(absPath);
+      this.forgetOffset(absPath);
       await this.processPath(absPath);
     };
     this.processing = this.processing.then(run).catch(() => undefined);
@@ -395,10 +394,18 @@ export class TranscriptWatcher {
     return this.roots[0] ?? '';
   }
 
+  private forgetOffset(p: string): void {
+    this.offsets.delete(p);
+    this.store?.deleteBootstrapOffset(p);
+  }
+
   private async tailJsonl(p: string, info: PathInfo): Promise<void> {
     const offset = this.offsets.get(p) ?? 0;
     let buf: Buffer;
-    const handle = await open(p, 'r').catch(() => null);
+    const handle = await open(p, 'r').catch((e: NodeJS.ErrnoException) => {
+      if (e.code === 'ENOENT') this.forgetOffset(p);
+      return null;
+    });
     if (!handle) return;
     try {
       const { size } = await handle.stat();

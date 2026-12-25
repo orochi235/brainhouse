@@ -170,7 +170,6 @@ export class Reconciler {
     this.sessionMissingTicks.delete(sessionId);
     this.intents.delete(sessionId);
     this.bashIdsBySession.delete(sessionId);
-    this.transcriptPathBySession.delete(sessionId);
   }
   recordBashId(sessionId: string, bashId: string) {
     const arr = this.bashIdsBySession.get(sessionId) ?? [];
@@ -233,6 +232,7 @@ export class Reconciler {
 
     const presentIds = new Set<string>();
     const upserts: ProcessRow[] = [];
+    const deletes: string[] = [];
 
     for (const p of ps) {
       const processId = `p_local_${p.pid}_${p.start_ts}`;
@@ -243,8 +243,7 @@ export class Reconciler {
         // PID recycling: same pid, different start_ts → drop old row
         for (const [oldId, oldRow] of this.rows) {
           if (oldRow.pid === p.pid && oldRow.start_ts !== p.start_ts) {
-            this.rows.delete(oldId);
-            this.missingTicks.delete(oldId);
+            if (this.forgetRow(oldId)) deletes.push(oldId);
           }
         }
         // Snapshot the ancestor chain at first observation. After this
@@ -400,17 +399,13 @@ export class Reconciler {
       }
     }
 
-    const deletes: string[] = [];
     for (const [id, row] of this.rows) {
       if (presentIds.has(id)) continue;
       const n = (this.missingTicks.get(id) ?? 0) + 1;
       if (n >= MISSED_TICKS_TO_LOSE) {
         row.ended_ts = nowS;
         row.ended_reason = row.ended_reason ?? 'lost';
-        if (this.broadcasted.has(id)) deletes.push(id);
-        this.rows.delete(id);
-        this.missingTicks.delete(id);
-        this.broadcasted.delete(id);
+        if (this.forgetRow(id)) deletes.push(id);
       } else {
         this.missingTicks.set(id, n);
       }
@@ -421,7 +416,26 @@ export class Reconciler {
       this.intents.set(sid, arr.filter(i => nowS - i.ts < INTENT_TTL_S));
     }
 
-    return { upserts, deletes, gone: this.dropGoneSessions(absent, ps.length > 0) };
+    const gone = this.dropGoneSessions(absent, ps.length > 0);
+    this.pruneSessionState();
+    return { upserts, deletes, gone };
+  }
+
+  /** Drop a row. True when subscribers were told of it, so need a delete. */
+  private forgetRow(id: string): boolean {
+    this.rows.delete(id);
+    this.missingTicks.delete(id);
+    return this.broadcasted.delete(id);
+  }
+
+  /** Drop what hooks recorded for sessions that are neither registered nor the
+   * owner of a row that outlived them. */
+  private pruneSessionState() {
+    const wanted = new Set(this.sessions.keys());
+    for (const row of this.rows.values()) if (row.session_id) wanted.add(row.session_id);
+    for (const state of [this.intents, this.bashIdsBySession, this.transcriptPathBySession]) {
+      for (const sid of state.keys()) if (!wanted.has(sid)) state.delete(sid);
+    }
   }
 
   /** Count a missed tick for each absent session and unregister those that ran

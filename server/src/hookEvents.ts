@@ -148,7 +148,7 @@ export class HookEventWatcher {
   }
 
   /** Deliver a file's unread lines, after any drain of it already under way.
-   * Called on both `add` and `change`. */
+   * Called on every add, change, and removal. */
   private drain(file: string): Promise<void> {
     const turn = (this.draining.get(file) ?? Promise.resolve())
       .then(() => this.readNew(file))
@@ -169,6 +169,7 @@ export class HookEventWatcher {
       const s = await stat(file);
       size = s.size;
     } catch {
+      this.offsets.delete(file);
       return;
     }
     const start = this.offsets.get(file) ?? 0;
