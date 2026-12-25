@@ -450,6 +450,11 @@ Sketch:
 
 ## Use the tool-use `description` field for capsule summaries
 
+**Needs a ruling first (2026-12-25).** This entry is from May. Bash capsules have shown the condensed
+command since June, and were tuned again in August, so putting the description first would undo
+that. It is built on the branch `claude/bash-descriptions`: the description as the label, and the
+command on hover.
+
 Most tool_use messages carry a `description` field with a short
 plain-English summary the model wrote alongside the call (e.g. Bash
 descriptions like "List files in current directory", Edit's "Rename
