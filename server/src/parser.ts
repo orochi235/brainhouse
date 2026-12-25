@@ -161,6 +161,9 @@ export type Event =
         input_tokens: number;
         output_tokens: number;
         cache_creation_input_tokens: number;
+        /** The part of `cache_creation_input_tokens` written to last an hour.
+         * Zero when the record doesn't split its cache writes. */
+        cache_creation_1h_input_tokens: number;
         cache_read_input_tokens: number;
       };
     })
@@ -511,6 +514,9 @@ function extractUsage(
   const input = asNonNegInt(u.input_tokens);
   const output = asNonNegInt(u.output_tokens);
   const cacheCreate = asNonNegInt(u.cache_creation_input_tokens);
+  const cacheCreate1h = asNonNegInt(
+    (u.cache_creation as Raw | null | undefined)?.ephemeral_1h_input_tokens,
+  );
   const cacheRead = asNonNegInt(u.cache_read_input_tokens);
   // If every counter is zero, skip — nothing to report. Real usage records
   // always have at least output_tokens populated.
@@ -523,6 +529,7 @@ function extractUsage(
       input_tokens: input,
       output_tokens: output,
       cache_creation_input_tokens: cacheCreate,
+      cache_creation_1h_input_tokens: Math.min(cacheCreate1h, cacheCreate),
       cache_read_input_tokens: cacheRead,
     },
   };

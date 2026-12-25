@@ -260,10 +260,16 @@ tooltip carries a $ estimate, both from the per-model table in
 after that shows no $ until it is added. Consider a build-time pull from a
 versioned source rather than a hand-maintained table.
 
-Not priced right yet, because a panel keeps only running totals: Claude Haiku
-5.5 (its price depends on each request's prompt length, so it shows no $),
-1-hour cache writes (billed ×2, counted ×1.25), and a session that switched
-models (all of it is priced at the last one).
+Two gaps:
+
+- One model in the table's notes has no price there, because its price depends
+  on each request's prompt length, so it shows no $. `addUsage`
+  (`server/src/tokens.ts`) sees each request, so it could split that model's
+  totals by length once both prices are in the table.
+- Claude Code may write one record per content block of a message, each
+  repeating the message's `usage`. If so, `extractUsage` in
+  `server/src/parser.ts` counts it once per block. Check a real transcript for
+  records that share a `message.id`, and count each id once.
 
 ## Onboarding flow: install hooks + edit user prompts
 We already have `brainhouse init` (in `bin/init.js`) that wires the

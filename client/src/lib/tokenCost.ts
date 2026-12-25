@@ -14,12 +14,13 @@
  * lower stakes.
  */
 
-export interface TokenBuckets {
-  input: number;
-  output: number;
-  cache_create: number;
-  cache_read: number;
+import type { TokenCounts } from '@server/tokens.ts';
+
+export interface TokenBuckets extends Omit<TokenCounts, 'cache_create_1h'> {
+  cache_create_1h?: number;
   model?: string | null;
+  /** The totals split by model. Without it, all of them are `model`'s. */
+  by_model?: Record<string, TokenCounts>;
 }
 
 /** What a model charges: USD per 1M input tokens, and a cache read's share of
@@ -68,26 +69,49 @@ function pricingFor(model: string | null | undefined): ModelPricing | null {
   return (model && PRICING[model.replace(/-\d{8}$/, '')]) || null;
 }
 
-/** Billing coefficients relative to input tokens. An unknown model gets the
- * standard cache-read rate. */
-export function tokenCoefficients(model: string | null | undefined) {
+/** Billing coefficients relative to input tokens, the same on every model. */
+const COEFFICIENTS = { input: 1, cache_create: 1.25, cache_create_1h: 2, output: 5 };
+
+/** An unknown model gets the standard cache-read rate. */
+function cacheReadCoefficient(model: string | null | undefined): number {
+  return pricingFor(model)?.cache_read ?? STANDARD_CACHE_READ;
+}
+
+/** One set of buckets per model the tokens were spent on. */
+function splitByModel(t: TokenBuckets): TokenBuckets[] {
+  const parts = Object.entries(t.by_model ?? {});
+  return parts.length > 0 ? parts.map(([model, counts]) => ({ ...counts, model })) : [t];
+}
+
+/** Billing coefficients for each bucket. After a model switch the cache-read
+ * one is the average over the tokens read, so each bucket times its
+ * coefficient still adds up to the weighted total. */
+export function tokenCoefficients(t: TokenBuckets) {
+  const weightedReads = splitByModel(t).reduce(
+    (sum, part) => sum + part.cache_read * cacheReadCoefficient(part.model),
+    0,
+  );
   return {
-    input: 1,
-    cache_create: 1.25,
-    cache_read: pricingFor(model)?.cache_read ?? STANDARD_CACHE_READ,
-    output: 5,
+    ...COEFFICIENTS,
+    cache_read: t.cache_read > 0 ? weightedReads / t.cache_read : cacheReadCoefficient(t.model),
   };
+}
+
+/** Input-equivalent tokens of buckets that all belong to one model. */
+function weigh(t: TokenBuckets): number {
+  const hourWrites = t.cache_create_1h ?? 0;
+  return (
+    t.input * COEFFICIENTS.input +
+    (t.cache_create - hourWrites) * COEFFICIENTS.cache_create +
+    hourWrites * COEFFICIENTS.cache_create_1h +
+    t.cache_read * cacheReadCoefficient(t.model) +
+    t.output * COEFFICIENTS.output
+  );
 }
 
 /** Weighted total, expressed in input-equivalent tokens. */
 export function inputEquivalentTokens(t: TokenBuckets): number {
-  const coef = tokenCoefficients(t.model);
-  return Math.round(
-    t.input * coef.input +
-      t.cache_create * coef.cache_create +
-      t.cache_read * coef.cache_read +
-      t.output * coef.output,
-  );
+  return Math.round(splitByModel(t).reduce((sum, part) => sum + weigh(part), 0));
 }
 
 /** Whether a panel's account bills at API list price, so an estimated `$`
@@ -108,10 +132,16 @@ export function isMeteredAccount(
   return roots.length === 1;
 }
 
-/** Estimated cost in USD. Returns null if the model isn't in our table. */
+/** Estimated cost in USD, each model's tokens at its own price. Returns null
+ * if any of the models isn't in our table. */
 export function estimateCostUsd(t: TokenBuckets): number | null {
-  const p = pricingFor(t.model);
-  return p && (inputEquivalentTokens(t) * p.input) / 1_000_000;
+  let usd = 0;
+  for (const part of splitByModel(t)) {
+    const p = pricingFor(part.model);
+    if (!p) return null;
+    usd += (weigh(part) * p.input) / 1_000_000;
+  }
+  return usd;
 }
 
 /** Fraction of cacheable input traffic served from cache. Returns null

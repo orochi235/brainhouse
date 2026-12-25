@@ -16,6 +16,7 @@ import { type Event, hasTag } from './parser.js';
 import type { PeerIdentity } from './peerRegistry.js';
 import type { EventIndexRow, PanelRow, SessionSummaryRow, Store } from './store.js';
 import { aiTitleOf } from './titler.js';
+import { addUsage, emptyPanelTokens, type PanelTokens } from './tokens.js';
 
 const repoRootCache = new Map<string, string | null>();
 const REPO_ROOT_CACHE_MAX = 5_000;
@@ -185,16 +186,8 @@ export interface Panel {
   /** When `process_dead` was noticed. Not persisted: after a restart,
    * `last_event_at` stands in for it. */
   process_dead_at: number | null;
-  /** Running token counters, accumulated from `resource_usage` events.
-   * `model` is the last model_id seen on a usage record (sessions can
-   * span model changes but the most recent dominates display). */
-  tokens: {
-    input: number;
-    output: number;
-    cache_create: number;
-    cache_read: number;
-    model: string | null;
-  };
+  /** Running token counters, accumulated from `resource_usage` events. */
+  tokens: PanelTokens;
   /** Size of the current context window — `input + cache_create + cache_read`
    * from the most recent assistant turn's usage record. Unlike `tokens` (which
    * accumulates lifetime usage), this is overwritten on every turn and reflects
@@ -264,13 +257,7 @@ export interface PanelDto {
   /** True if the title was explicitly set via `/rename`. See
    * `Panel.manually_renamed` for the lifetime + UI contract. */
   manually_renamed: boolean;
-  tokens: {
-    input: number;
-    output: number;
-    cache_create: number;
-    cache_read: number;
-    model: string | null;
-  };
+  tokens: PanelTokens;
   context_size: number;
   hook_overhead_tokens: number;
 }
@@ -1118,7 +1105,7 @@ export class SessionStore {
       process_dead_at: null,
       manually_renamed: false,
       ai_title: null,
-      tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+      tokens: emptyPanelTokens(),
       context_size: 0,
       hook_overhead_tokens: 0,
       clear_title_suppression: this.pendingClearTitleSuppression.delete(id)
@@ -1777,7 +1764,7 @@ function panelRowToPanel(r: PanelRow): Panel {
     // schema migration). On hydrate we start at zero and re-accumulate
     // as the watcher replays the JSONL. Brief flicker on restart;
     // acceptable trade-off vs. the schema work for now.
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
     context_size: 0,
     hook_overhead_tokens: 0,
     // Not persisted: a /clear's suppression window is short-lived and
@@ -1905,23 +1892,18 @@ export function buildSessionSummary(
   };
 }
 
-/** Add a resource_usage payload's counters onto the panel's running totals.
- * Last-seen model wins for the panel-level `model` field. */
+/** Add a resource_usage payload's counters onto the panel's running totals. */
 function accumulateUsage(
   panel: Panel,
-  usage: {
-    model: string | null;
-    input_tokens: number;
-    output_tokens: number;
-    cache_creation_input_tokens: number;
-    cache_read_input_tokens: number;
-  },
+  usage: Extract<Event, { kind: 'resource_usage' }>['payload'],
 ): boolean {
-  panel.tokens.input += usage.input_tokens;
-  panel.tokens.output += usage.output_tokens;
-  panel.tokens.cache_create += usage.cache_creation_input_tokens;
-  panel.tokens.cache_read += usage.cache_read_input_tokens;
-  if (usage.model) panel.tokens.model = usage.model;
+  addUsage(panel.tokens, usage.model, {
+    input: usage.input_tokens,
+    output: usage.output_tokens,
+    cache_create: usage.cache_creation_input_tokens,
+    cache_create_1h: usage.cache_creation_1h_input_tokens,
+    cache_read: usage.cache_read_input_tokens,
+  });
   // context_size is *overwritten*, not accumulated: it's the size of the
   // active context window for the most recent turn (input + both cache
   // buckets, since cache_read is the prompt-cached portion of input that

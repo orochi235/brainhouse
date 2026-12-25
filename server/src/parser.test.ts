@@ -225,6 +225,28 @@ describe('parseLine', () => {
       expect(usage.uuid).toBe('u10:usage');
     });
 
+    it.each([
+      ['splits off', { ephemeral_5m_input_tokens: 50, ephemeral_1h_input_tokens: 150 }, 150],
+      ['caps at the total', { ephemeral_1h_input_tokens: 999 }, 200],
+      ['reads as zero without a split', undefined, 0],
+    ])('hour-long cache writes: %s', (_name, cache_creation, expected) => {
+      const events = parseLine({
+        type: 'assistant',
+        uuid: 'u10',
+        sessionId: 's1',
+        timestamp: 't',
+        message: {
+          role: 'assistant',
+          content: [],
+          usage: { output_tokens: 1, cache_creation_input_tokens: 200, cache_creation },
+        },
+      });
+      const usage = events.find((e) => e.kind === 'resource_usage');
+      if (usage?.kind !== 'resource_usage') throw new Error('expected resource_usage');
+      expect(usage.payload.cache_creation_input_tokens).toBe(200);
+      expect(usage.payload.cache_creation_1h_input_tokens).toBe(expected);
+    });
+
     it('user message ignores any usage block (only assistants report it)', () => {
       const events = parseLine({
         type: 'user',

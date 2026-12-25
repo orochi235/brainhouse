@@ -6,6 +6,7 @@ import {
   formatUsd,
   inputEquivalentTokens,
   isMeteredAccount,
+  tokenCoefficients,
 } from './tokenCost.ts';
 
 describe('isMeteredAccount', () => {
@@ -114,6 +115,45 @@ describe('estimateCostUsd', () => {
     expect(
       estimateCostUsd({ model: null, input: 1, output: 0, cache_create: 0, cache_read: 0 }),
     ).toBeNull();
+  });
+});
+
+describe('a session billed at more than one rate', () => {
+  const M = 1_000_000;
+  const none = { input: 0, output: 0, cache_create: 0, cache_create_1h: 0, cache_read: 0 };
+
+  it('bills cache writes that last an hour at twice the input rate', () => {
+    const t = { ...none, model: 'claude-opus-4-8', cache_create: 3 * M, cache_create_1h: 2 * M };
+    // 1M at 1.25x and 2M at 2x, at $5 per 1M input.
+    expect(inputEquivalentTokens(t)).toBe(5_250_000);
+    expect(estimateCostUsd(t)).toBeCloseTo(26.25, 5);
+  });
+
+  const switched = {
+    ...none,
+    input: 2 * M,
+    cache_read: 2 * M,
+    model: 'claude-sonnet-5-6',
+    by_model: {
+      'claude-opus-4-8': { ...none, input: M, cache_read: M },
+      'claude-sonnet-5-6': { ...none, input: M, cache_read: M },
+    },
+  };
+
+  it('prices each part of a session that switched models at its own model', () => {
+    // Opus: $5 + $0.50. Sonnet: $2 + $0.10.
+    expect(estimateCostUsd(switched)).toBeCloseTo(7.6, 5);
+    expect(inputEquivalentTokens(switched)).toBe(2_150_000);
+  });
+
+  it('gives no estimate when one of the models has no price', () => {
+    const by_model = { ...switched.by_model, 'some-other-model': { ...none, input: 1 } };
+    expect(estimateCostUsd({ ...switched, by_model })).toBeNull();
+  });
+
+  it('averages the cache-read coefficient over what each model read', () => {
+    expect(tokenCoefficients(switched).cache_read).toBeCloseTo(0.075, 10);
+    expect(tokenCoefficients({ ...switched, cache_read: 0 }).cache_read).toBe(0.05);
   });
 });
 

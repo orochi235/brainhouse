@@ -23,17 +23,21 @@ import {
 type Tokens = PanelState['tokens'];
 
 const BUCKET_ROWS: Array<{
-  key: 'input' | 'cache_create' | 'cache_read' | 'output';
+  key: 'input' | 'cache_create' | 'cache_create_1h' | 'cache_read' | 'output';
   label: string;
 }> = [
   { key: 'input', label: 'input' },
   { key: 'cache_create', label: 'cache create' },
+  { key: 'cache_create_1h', label: 'cache create 1h' },
   { key: 'cache_read', label: 'cache read' },
   { key: 'output', label: 'output' },
 ];
 
 export function TokenTooltip({ tokens }: { tokens: Tokens }) {
-  const coef = tokenCoefficients(tokens.model);
+  const coef = tokenCoefficients(tokens);
+  const counts = { ...tokens, cache_create: tokens.cache_create - tokens.cache_create_1h };
+  const rows = BUCKET_ROWS.filter((r) => r.key !== 'cache_create_1h' || counts[r.key] > 0);
+  const models = Object.keys(tokens.by_model).filter(Boolean);
   const weighted = inputEquivalentTokens(tokens);
   const rawTotal = tokens.input + tokens.output + tokens.cache_create + tokens.cache_read;
   const usd = estimateCostUsd(tokens);
@@ -45,11 +49,11 @@ export function TokenTooltip({ tokens }: { tokens: Tokens }) {
       <div className="token-tooltip-title">tokens</div>
       <table className="token-tooltip-table">
         <tbody>
-          {BUCKET_ROWS.map((row) => (
+          {rows.map((row) => (
             <tr key={row.key}>
               <td className="label">{row.label}</td>
-              <td className="num">{tokens[row.key].toLocaleString()}</td>
-              <td className="coef">×{coef[row.key]}</td>
+              <td className="num">{counts[row.key].toLocaleString()}</td>
+              <td className="coef">×{Number(coef[row.key].toFixed(3))}</td>
             </tr>
           ))}
           <tr className="divider">
@@ -92,7 +96,7 @@ export function TokenTooltip({ tokens }: { tokens: Tokens }) {
           )}
         </div>
       )}
-      {tokens.model && <div className="token-tooltip-model">{tokens.model}</div>}
+      {models.length > 0 && <div className="token-tooltip-model">{models.join(', ')}</div>}
     </div>
   );
 }

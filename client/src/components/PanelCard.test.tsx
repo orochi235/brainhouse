@@ -1,4 +1,5 @@
 import type { Event } from '@server/parser.ts';
+import { emptyPanelTokens } from '@server/tokens.ts';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { LightboxProvider } from '../lib/lightbox.tsx';
@@ -44,7 +45,7 @@ function panel(overrides: Partial<PanelState> = {}): PanelState {
     binned_at: null,
     awaiting_input: false,
     ended: false,
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
     events: [],
     ...overrides,
   } as PanelState;

@@ -1,3 +1,4 @@
+import { emptyPanelTokens } from '@server/tokens.ts';
 import { describe, expect, it } from 'vitest';
 import { buildProjectRollups, deriveProjectWidgets } from './projectWidgets.ts';
 import type { PanelState } from '../useDeltaStream.ts';
@@ -23,7 +24,7 @@ const p = (
     iterm_session_id: null,
     theme: null,
     events: [],
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
   }) as unknown as PanelState;
 
 const mapOf = (...panels: PanelState[]) => {
@@ -95,11 +96,11 @@ describe('buildProjectRollups', () => {
   it('aggregates input-equivalent tokens across panels in a project', () => {
     const a = {
       ...p('a', '/Users/mike/src/brainhouse', 100),
-      tokens: { input: 100, output: 10, cache_create: 0, cache_read: 0, model: null },
+      tokens: { ...emptyPanelTokens(), input: 100, output: 10 },
     } as unknown as PanelState;
     const b = {
       ...p('b', '/Users/mike/src/brainhouse', 200),
-      tokens: { input: 50, output: 4, cache_create: 0, cache_read: 0, model: null },
+      tokens: { ...emptyPanelTokens(), input: 50, output: 4 },
     } as unknown as PanelState;
     const rollups = buildProjectRollups(mapOf(a, b));
     // (100 + 10*5) + (50 + 4*5) = 150 + 70 = 220

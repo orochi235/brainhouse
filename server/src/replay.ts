@@ -15,6 +15,7 @@ import { type Event, parseLine, type Raw } from './parser.js';
 import type { Prefs } from './prefs.js';
 import { resolveRoots } from './roots.js';
 import type { PanelDto } from './session.js';
+import { emptyPanelTokens } from './tokens.js';
 
 export interface ReplayPayload {
   panel: PanelDto;
@@ -92,7 +93,7 @@ export function parseJsonlToPanel(contents: string, sourceLabel: string): Replay
     ended: true,
     ended_provenance: null,
     manually_renamed: false,
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
     context_size: 0,
     hook_overhead_tokens: 0,
   };

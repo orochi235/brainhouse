@@ -17,6 +17,7 @@ import {
   type TitlerCreateResponse,
   type TitlerUsageSample,
 } from './titler.js';
+import { emptyPanelTokens } from './tokens.js';
 
 function ev(kind: Event['kind'], text: string, uuid = `u-${Math.random()}`): Event {
   return {
@@ -52,7 +53,7 @@ function makePanel(overrides: Partial<Panel> = {}): Panel {
     ended_provenance: null,
     manually_renamed: false,
     ai_title: null,
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
     context_size: 0,
     hook_overhead_tokens: 0,
     clear_title_suppression: null,

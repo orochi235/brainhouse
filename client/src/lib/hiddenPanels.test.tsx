@@ -1,3 +1,4 @@
+import { emptyPanelTokens } from '@server/tokens.ts';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PanelState } from '../useDeltaStream.ts';
@@ -23,7 +24,7 @@ function panel(id: string, overrides: Partial<PanelState> = {}): PanelState {
     binned_at: null,
     awaiting_input: false,
     ended: false,
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
     events: [],
     ...overrides,
   } as PanelState;

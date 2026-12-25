@@ -1,5 +1,6 @@
 import type { Event } from '@server/parser.ts';
 import type { Delta, PanelDto } from '@server/session.ts';
+import { emptyPanelTokens } from '@server/tokens.ts';
 import { describe, expect, it } from 'vitest';
 import { type Action, EVICT_CHUNK, initialState, LIVE_WINDOW, reducer } from './useDeltaStream.ts';
 
@@ -26,7 +27,7 @@ function panelDto(overrides: Partial<PanelDto> = {}): PanelDto {
     awaiting_input: false,
     ended: false,
     ended_provenance: null,
-    tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
+    tokens: emptyPanelTokens(),
     context_size: 0,
     hook_overhead_tokens: 0,
     manually_renamed: false,

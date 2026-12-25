@@ -824,6 +824,7 @@ describe('SessionStore', () => {
             input_tokens: 1000,
             output_tokens: 200,
             cache_creation_input_tokens: 50,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 4400,
           },
         }),
@@ -851,6 +852,7 @@ describe('SessionStore', () => {
             input_tokens: 100,
             output_tokens: 20,
             cache_creation_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 0,
           },
         }),
@@ -863,6 +865,7 @@ describe('SessionStore', () => {
             input_tokens: 200,
             output_tokens: 50,
             cache_creation_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 0,
           },
         }),
@@ -871,6 +874,51 @@ describe('SessionStore', () => {
       expect(p?.tokens.input).toBe(300);
       expect(p?.tokens.output).toBe(70);
       expect(p?.tokens.model).toBe('claude-opus-4-7');
+    });
+
+    it('keeps the totals of each model apart, and hour-long cache writes too', () => {
+      const store = new SessionStore({ clock: new FakeClock().now });
+      const usage = (uuid: string, model: string | null, create: number, create1h: number) =>
+        ev('resource_usage', {
+          uuid,
+          payload: {
+            model,
+            input_tokens: 1,
+            output_tokens: 2,
+            cache_creation_input_tokens: create,
+            cache_creation_1h_input_tokens: create1h,
+            cache_read_input_tokens: 3,
+          },
+        });
+      store.apply(usage('a', 'model-a', 10, 10));
+      store.apply(usage('b', 'model-b', 20, 5));
+      store.apply(usage('c', 'model-a', 30, 0));
+      store.apply(usage('d', null, 0, 0));
+      expect(store.panel('S')?.tokens).toEqual({
+        input: 4,
+        output: 8,
+        cache_create: 60,
+        cache_create_1h: 15,
+        cache_read: 12,
+        model: 'model-a',
+        by_model: {
+          'model-a': {
+            input: 2,
+            output: 4,
+            cache_create: 40,
+            cache_create_1h: 10,
+            cache_read: 6,
+          },
+          'model-b': {
+            input: 1,
+            output: 2,
+            cache_create: 20,
+            cache_create_1h: 5,
+            cache_read: 3,
+          },
+          '': { input: 1, output: 2, cache_create: 0, cache_create_1h: 0, cache_read: 3 },
+        },
+      });
     });
 
     it('context_size tracks the latest assistant turn, not the cumulative sum', () => {
@@ -886,6 +934,7 @@ describe('SessionStore', () => {
             input_tokens: 100,
             output_tokens: 50,
             cache_creation_input_tokens: 10,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 0,
           },
         }),
@@ -902,6 +951,7 @@ describe('SessionStore', () => {
             input_tokens: 5,
             output_tokens: 30,
             cache_creation_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 500,
           },
         }),
@@ -925,6 +975,7 @@ describe('SessionStore', () => {
             input_tokens: 7,
             output_tokens: 1,
             cache_creation_input_tokens: 2,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 3,
           },
         }),
@@ -947,6 +998,7 @@ describe('SessionStore', () => {
             input_tokens: 1,
             output_tokens: 2,
             cache_creation_input_tokens: 3,
+            cache_creation_1h_input_tokens: 0,
             cache_read_input_tokens: 4,
           },
         }),

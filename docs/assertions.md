@@ -614,12 +614,15 @@ UI/server is meant to uphold. New entries go at the bottom.
 
 - The panel-header token capsule headlines an **input-equivalent total**
   — each bucket weighted by its billing coefficient (input ×1,
-  cache_create ×1.25, output ×5, cache_read ×0.1 or the model's deeper
-  discount) — not a naive sum. A project widget's total weighs the same way.
+  cache_create ×1.25, or ×2 for a write that lasts an hour, output ×5,
+  cache_read ×0.1 or the model's deeper discount) — not a naive sum. A
+  project widget's total weighs the same way. After a model switch, each
+  model's tokens keep that model's discount and price.
   The chip stays in token units; a $ estimate (via the per-model
   pricing table in `client/src/lib/tokenCost.ts`) appears only in the
   hover tooltip alongside per-bucket counts and the raw sum. A model missing
-  from that table gets no estimate, never its family's price. The chip
+  from that table gets no estimate, never its family's price, and neither
+  does a session that used one. The chip
   background color shifts to amber (`mixed`) or red (`poor`) when the
   cache hit rate `cache_read / (cache_read + cache_create + input)`
   drops below 70% / 40% respectively, gated on ≥50k cacheable tokens
