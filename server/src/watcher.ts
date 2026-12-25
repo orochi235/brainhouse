@@ -388,7 +388,7 @@ export class TranscriptWatcher {
   /** Find which configured root a given path lives under. Returns the
    * matched root, or the first root as a fallback (matching never fails in
    * practice since chokidar only reports paths inside the watched roots). */
-  private findRoot(p: string): string {
+  findRoot(p: string): string {
     const abs = path.resolve(p);
     for (const r of this.roots) if (abs.startsWith(`${r}${path.sep}`) || abs === r) return r;
     return this.roots[0] ?? '';

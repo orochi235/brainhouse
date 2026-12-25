@@ -1,7 +1,13 @@
+import type { ProjectHistory } from '@server/projectRollups.ts';
 import { emptyPanelTokens } from '@server/tokens.ts';
 import { describe, expect, it } from 'vitest';
-import { buildProjectRollups, deriveProjectWidgets } from './projectWidgets.ts';
 import type { PanelState } from '../useDeltaStream.ts';
+import {
+  aggregateProjectStatus,
+  buildProjectRollups,
+  deriveProjectWidgets,
+  REAPED_PROJECT_MAX_AGE_SECONDS,
+} from './projectWidgets.ts';
 
 const p = (
   id: string,
@@ -169,5 +175,98 @@ describe('buildProjectRollups', () => {
     const rollups = buildProjectRollups(mapOf(older, newer));
     expect(rollups[0]?.theme).toEqual({ background: '#222', foreground: '#eee' });
     expect(rollups[0]?.account_label).toBe('work');
+  });
+});
+
+describe('buildProjectRollups with history', () => {
+  const REPO = '/Users/x/src/weasel';
+  const project = (over: Partial<ProjectHistory> = {}): ProjectHistory => ({
+    repo_root: REPO,
+    session_count: 5,
+    file_count: 12,
+    total_tokens: 1000,
+    last_event_at: 100,
+    account_label: 'OLD',
+    theme: { background: '#111', foreground: '#fff' },
+    ...over,
+  });
+
+  it('keeps a repo whose sessions have all been reaped', () => {
+    const [r] = buildProjectRollups(new Map(), { projects: [project()], loaded: [] }, { now: 200 });
+    expect(r).toEqual({
+      widget: {
+        id: `project:${REPO}`,
+        kind: 'project',
+        repo: 'weasel',
+        cwd: REPO,
+        last_event_at: 100,
+      },
+      account_label: 'OLD',
+      theme: { background: '#111', foreground: '#fff' },
+      sessionCount: 5,
+      fileCount: 12,
+      totalTokens: 1000,
+      recentSessions: [],
+    });
+    if (!r) throw new Error('unreachable');
+    expect(aggregateProjectStatus(r)).toEqual({
+      status: 'done',
+      ended: true,
+      awaitingInput: false,
+    });
+  });
+
+  it('counts a session that has both a panel and a summary once, from its panel', () => {
+    const live = {
+      ...p('a', `${REPO}/client`, 200, REPO),
+      account_label: 'NEW',
+      tokens: { ...emptyPanelTokens(), input: 70 },
+    } as unknown as PanelState;
+    const history = {
+      projects: [project()],
+      loaded: [
+        { session_id: 'a', repo_root: REPO, session_count: 1 as const, total_tokens: 50 },
+        // The server still has this one, but this client doesn't.
+        { session_id: 'b', repo_root: REPO, session_count: 1 as const, total_tokens: 30 },
+      ],
+    };
+    const rollups = buildProjectRollups(mapOf(live), history, { now: 200 });
+    expect(rollups).toHaveLength(1);
+    expect(rollups[0]).toMatchObject({
+      sessionCount: 5,
+      totalTokens: 1000 - 50 + 70,
+      fileCount: 12,
+      account_label: 'NEW',
+      widget: { last_event_at: 200 },
+    });
+    expect(rollups[0]?.recentSessions.map((s) => s.id)).toEqual(['a']);
+  });
+
+  it('takes the account of a reaped session later than every loaded one', () => {
+    const pinnedOld = { ...p('a', REPO, 50, REPO), account_label: 'NEW' } as PanelState;
+    const history = { projects: [project({ account_label: 'LATER' })], loaded: [] };
+    const [r] = buildProjectRollups(mapOf(pinnedOld), history, { now: 200 });
+    expect(r?.account_label).toBe('LATER');
+  });
+
+  it('knows no token total when none was recorded', () => {
+    const history = { projects: [project({ total_tokens: null })], loaded: [] };
+    expect(buildProjectRollups(new Map(), history, { now: 200 })[0]?.totalTokens).toBeNull();
+  });
+
+  it('drops a reaped project after a month, unless it is pinned', () => {
+    const history = { projects: [project()], loaded: [] };
+    const at = (now: number, isPinned?: (id: string) => boolean) =>
+      buildProjectRollups(new Map(), history, { now, isPinned }).length;
+    expect(at(100 + REAPED_PROJECT_MAX_AGE_SECONDS)).toBe(1);
+    expect(at(101 + REAPED_PROJECT_MAX_AGE_SECONDS)).toBe(0);
+    expect(at(101 + REAPED_PROJECT_MAX_AGE_SECONDS, (id) => id === `project:${REPO}`)).toBe(1);
+  });
+
+  it('keeps the old totals of a repo that has a loaded session again', () => {
+    const now = 101 + REAPED_PROJECT_MAX_AGE_SECONDS;
+    const history = { projects: [project()], loaded: [] };
+    const [r] = buildProjectRollups(mapOf(p('a', REPO, now, REPO)), history, { now });
+    expect(r?.sessionCount).toBe(6);
   });
 });

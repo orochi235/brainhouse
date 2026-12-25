@@ -23,6 +23,7 @@ import { sliceHistory } from './history.js';
 import type { TranscriptMonitor } from './monitor.js';
 import { PrefsSchema, type PrefsStore } from './prefs.js';
 import type { ProcessRow, ProcessTracker } from './processes/index.js';
+import { getProjectRollups, type ProjectRollups } from './projectRollups.js';
 import {
   isReplayPathAllowed,
   loadJsonlAsPanel,
@@ -368,6 +369,19 @@ export const appRouter = t.router({
           }),
         };
       }),
+  }),
+
+  /** Totals per repo from the persistent `session_summary` table, so a project
+   * widget outlives its sessions' panels. Blacklisted sessions don't count. */
+  projects: t.router({
+    rollup: t.procedure.query(({ ctx }): Promise<ProjectRollups> | ProjectRollups => {
+      if (!ctx.store) return { projects: [], loaded: [] };
+      return getProjectRollups(
+        ctx.store,
+        ctx.monitor.store.panelIds(),
+        ctx.prefs.get().blacklist.sessionIds,
+      );
+    }),
   }),
 
   /** Transcript search over every transcript on disk. See

@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   type EventIndexRow,
@@ -7,6 +11,9 @@ import {
   Store,
   type TitlerUsageRow,
 } from './store.js';
+
+// As in store.ts: vitest can't resolve a plain import of this built-in.
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
 let store: Store;
 
@@ -80,6 +87,7 @@ function summary(overrides: Partial<SessionSummaryRow> = {}): SessionSummaryRow 
     unique_files_touched: 1,
     tool_mix_json: JSON.stringify({ Bash: 2 }),
     key_files_json: JSON.stringify(['/tmp/foo/x.ts']),
+    total_tokens: null,
     key_decisions: null,
     open_threads_json: null,
     pinned_checklist_json: null,
@@ -232,6 +240,27 @@ describe('Store', () => {
       const row = summary({ key_decisions: 'we landed feature X' });
       store.materializeSession(row);
       expect(store.getSession('s1')).toEqual(row);
+    });
+
+    it('adds the token column to a database made before it, leaving it null', () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'bh-store-'));
+      const file = path.join(dir, 'state.db');
+      try {
+        let db = Store.open(file);
+        db.materializeSession(summary());
+        db.close();
+        const raw = new DatabaseSync(file);
+        raw.exec('ALTER TABLE session_summary DROP COLUMN total_tokens');
+        raw.close();
+
+        db = Store.open(file);
+        expect(db.getSession('s1')?.total_tokens).toBeNull();
+        db.materializeSession(summary({ total_tokens: 7 }));
+        expect(db.getSession('s1')?.total_tokens).toBe(7);
+        db.close();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     it('re-materializing the same session_id overwrites prior fields', () => {

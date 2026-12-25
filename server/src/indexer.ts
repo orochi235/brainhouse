@@ -6,7 +6,7 @@ export interface IndexerDeps {
    * them itself in batches of `batchSize`. */
   takeFiles: () => string[];
   parseFile: (absPath: string) => Promise<Event[]>;
-  summarize: (events: Event[]) => SessionSummaryRow | null;
+  summarize: (events: Event[], file: string) => SessionSummaryRow | null;
   write: (row: SessionSummaryRow) => void;
   batchSize: number;
   intervalMs: number;
@@ -36,7 +36,7 @@ export class BackgroundIndexer {
         try {
           const events = await this.deps.parseFile(file);
           if (events.length === 0) continue;
-          const row = this.deps.summarize(events);
+          const row = this.deps.summarize(events, file);
           if (row) this.deps.write(row);
         } catch {
           // skip unreadable/unparseable file

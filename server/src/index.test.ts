@@ -103,6 +103,26 @@ describe('appRouter', () => {
   });
 });
 
+describe('projects.rollup', () => {
+  it('leaves blacklisted sessions out, and is empty without a store', async () => {
+    const prefs = { get: () => ({ blacklist: { sessionIds: ['gone'] } }) } as never;
+    const monitor = { store: { panelIds: () => ['here'] } } as never;
+    const calls: unknown[] = [];
+    const store = {
+      projectRollupRows: (loaded: string[], excluded: string[]) => {
+        calls.push([loaded, excluded]);
+        return { cwds: [], files: [], shares: [] };
+      },
+    } as never;
+    const empty = { projects: [], loaded: [] };
+    const caller = (s: never) =>
+      appRouter.createCaller({ monitor, prefs, store: s, tracker: null });
+    expect(await caller(store).projects.rollup()).toEqual(empty);
+    expect(calls).toEqual([[['here'], ['gone']]]);
+    expect(await caller(null as never).projects.rollup()).toEqual(empty);
+  });
+});
+
 describe('panelHistory', () => {
   it('returns older events parsed from the panel JSONL', async () => {
     // String-content assistant lines → one assistant_text event each, with

@@ -159,6 +159,9 @@ export interface SessionSummaryRow {
   tool_mix_json: string;
   /** JSON: top-N file paths by Edit/Write count. */
   key_files_json: string;
+  /** Input-equivalent tokens (see tokenPricing.ts). Null for a session
+   * summarized before this was recorded. */
+  total_tokens: number | null;
   /** Free text — last assistant_text near session end, truncated. */
   key_decisions: string | null;
   /** JSON: list of unresolved tool errors + unanswered user questions. */
@@ -197,6 +200,25 @@ export interface TitlerUsageStatsRow {
   /** Epoch seconds of the most recent call in the group. */
   last_call: number;
 }
+
+/** What the summarized sessions that ran in one directory add up to. */
+export interface CwdRollupRow {
+  cwd: string;
+  /** Parent sessions only; the other totals include their subagents. */
+  session_count: number;
+  /** Null when no session's tokens were recorded. */
+  total_tokens: number | null;
+  last_event_at: number;
+  /** From the latest session that had one, which ended at `labeled_at`. */
+  account_label: string | null;
+  labeled_at: number;
+}
+
+/** One session's share of its {@link CwdRollupRow}. */
+export type SessionShareRow = Pick<
+  SessionSummaryRow,
+  'session_id' | 'kind' | 'cwd' | 'total_tokens'
+>;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -280,6 +302,7 @@ CREATE TABLE IF NOT EXISTS session_summary (
   unique_files_touched  INTEGER NOT NULL,
   tool_mix_json         TEXT NOT NULL,
   key_files_json        TEXT NOT NULL,
+  total_tokens          REAL,
   key_decisions         TEXT,
   open_threads_json     TEXT,
   pinned_checklist_json TEXT,
@@ -373,6 +396,11 @@ export class Store {
     }
     try {
       db.exec('ALTER TABLE panels ADD COLUMN ai_title TEXT');
+    } catch {
+      // column already exists
+    }
+    try {
+      db.exec('ALTER TABLE session_summary ADD COLUMN total_tokens REAL');
     } catch {
       // column already exists
     }
@@ -673,9 +701,9 @@ export class Store {
            (session_id, kind, parent_session_id, account_label, title, agent_type, cwd,
             started_at, ended_at, duration_active_s, ended_provenance,
             event_count, tool_call_count, error_count, unique_files_touched,
-            tool_mix_json, key_files_json, key_decisions, open_threads_json,
+            tool_mix_json, key_files_json, total_tokens, key_decisions, open_threads_json,
             pinned_checklist_json, rolled_up_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
            kind                  = excluded.kind,
            parent_session_id     = excluded.parent_session_id,
@@ -693,6 +721,7 @@ export class Store {
            unique_files_touched  = excluded.unique_files_touched,
            tool_mix_json         = excluded.tool_mix_json,
            key_files_json        = excluded.key_files_json,
+           total_tokens          = excluded.total_tokens,
            key_decisions         = excluded.key_decisions,
            open_threads_json     = excluded.open_threads_json,
            pinned_checklist_json = excluded.pinned_checklist_json,
@@ -716,6 +745,7 @@ export class Store {
         row.unique_files_touched,
         row.tool_mix_json,
         row.key_files_json,
+        row.total_tokens,
         row.key_decisions,
         row.open_threads_json,
         row.pinned_checklist_json,
@@ -748,6 +778,64 @@ export class Store {
          ORDER BY started_at DESC LIMIT ?`,
       )
       .all(root, root, limit) as SessionSummaryRow[];
+  }
+
+  /** Totals per directory over every summarized session, leaving out
+   * `excluded` sessions and their subagents. `files` are the distinct key
+   * files, and `shares` what each of the `loaded` sessions contributed. */
+  projectRollupRows(
+    loaded: string[],
+    excluded: string[],
+  ): {
+    cwds: CwdRollupRow[];
+    files: Array<{ cwd: string; file: string }>;
+    shares: SessionShareRow[];
+  } {
+    const where = `cwd <> ''
+      AND session_id NOT IN (SELECT value FROM json_each($excluded))
+      AND COALESCE(parent_session_id, '') NOT IN (SELECT value FROM json_each($excluded))`;
+    const $excluded = JSON.stringify(excluded);
+    const totals = this.db
+      .prepare(
+        `SELECT cwd,
+                SUM(kind = 'parent') AS session_count,
+                SUM(total_tokens)    AS total_tokens,
+                MAX(ended_at)        AS last_event_at
+         FROM session_summary WHERE ${where} GROUP BY cwd`,
+      )
+      .all({ $excluded }) as Array<Omit<CwdRollupRow, 'account_label' | 'labeled_at'>>;
+    // SQLite takes the other columns from the row that holds the MAX().
+    const labels = this.db
+      .prepare(
+        `SELECT cwd, account_label, MAX(ended_at) AS labeled_at
+         FROM session_summary WHERE ${where} AND account_label IS NOT NULL GROUP BY cwd`,
+      )
+      .all({ $excluded }) as Array<{
+      cwd: string;
+      account_label: string;
+      labeled_at: number;
+    }>;
+    const labelOf = new Map(labels.map((r) => [r.cwd, r]));
+    return {
+      cwds: totals.map((r) => ({
+        ...r,
+        account_label: labelOf.get(r.cwd)?.account_label ?? null,
+        labeled_at: labelOf.get(r.cwd)?.labeled_at ?? 0,
+      })),
+      files: this.db
+        .prepare(
+          `SELECT DISTINCT cwd, key_file.value AS file
+           FROM session_summary, json_each(key_files_json) AS key_file WHERE ${where}`,
+        )
+        .all({ $excluded }) as Array<{ cwd: string; file: string }>,
+      shares: this.db
+        .prepare(
+          `SELECT session_id, kind, cwd, total_tokens
+           FROM session_summary
+           WHERE ${where} AND session_id IN (SELECT value FROM json_each($loaded))`,
+        )
+        .all({ $excluded, $loaded: JSON.stringify(loaded) }) as SessionShareRow[],
+    };
   }
 
   // ---- bootstrap_offsets ----

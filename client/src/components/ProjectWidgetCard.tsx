@@ -48,7 +48,8 @@ export function ProjectWidgetCard({
   onClose?: () => void;
   accountColor?: string;
 }) {
-  const { widget, theme, account_label, fileCount, totalTokens, recentSessions } = rollup;
+  const { widget, theme, account_label, sessionCount, fileCount, totalTokens, recentSessions } =
+    rollup;
   // The in-memory `recentSessions` covers only currently-tracked panels
   // (live/done/mini). Older sessions get reaped after their mini window
   // expires, so a project with a long history would otherwise show just
@@ -56,7 +57,7 @@ export function ProjectWidgetCard({
   // `session_summary` table and merge — live rows win on collision so
   // their status stays accurate. Best-effort: if the query fails, fall
   // back to the in-memory list.
-  const { sessions: mergedSessions, totalCount } = useMergedProjectSessions(
+  const mergedSessions = useMergedProjectSessions(
     widget.cwd,
     recentSessions,
   );
@@ -135,9 +136,9 @@ export function ProjectWidgetCard({
         }
       />
       <div className="project-widget-stats">
-        <Stat kind="sessions" label="sessions" value={totalCount} />
+        <Stat kind="sessions" label="sessions" value={Math.max(sessionCount, mergedSessions.length)} />
         <Stat kind="files" label="files" value={fileCount} />
-        <Stat kind="tokens" label="tokens" value={formatTokens(totalTokens)} />
+        <Stat kind="tokens" label="tokens" value={totalTokens === null ? '—' : formatTokens(totalTokens)} />
       </div>
       <ul className="project-widget-sessions">
         {mergedSessions.length === 0 && (
@@ -197,7 +198,7 @@ export function ProjectWidgetChip({
 function useMergedProjectSessions(
   root: string,
   liveRows: ProjectRollupSessionRow[],
-): { sessions: ProjectRollupSessionRow[]; totalCount: number } {
+): ProjectRollupSessionRow[] {
   const [historical, setHistorical] = useState<ProjectRollupSessionRow[]>([]);
 
   useEffect(() => {
@@ -218,11 +219,7 @@ function useMergedProjectSessions(
           started_at: s.started_at,
           awaiting_input: false,
           ended: true,
-          // session_summary doesn't store token totals — historical
-          // rows contribute 0 to the per-row chip. The widget-level
-          // token stat still comes from in-memory panels only (noted
-          // there).
-          tokens: 0,
+          tokens: s.total_tokens ?? 0,
         }));
         setHistorical(rows);
       })
@@ -239,10 +236,7 @@ function useMergedProjectSessions(
     const byId = new Map<string, ProjectRollupSessionRow>();
     for (const h of historical) byId.set(h.id, h);
     for (const l of liveRows) byId.set(l.id, l); // live wins
-    const sessions = Array.from(byId.values()).sort(
-      (a, b) => b.last_event_at - a.last_event_at,
-    );
-    return { sessions, totalCount: sessions.length };
+    return Array.from(byId.values()).sort((a, b) => b.last_event_at - a.last_event_at);
   }, [historical, liveRows]);
 }
 

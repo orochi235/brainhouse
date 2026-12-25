@@ -298,12 +298,12 @@ export class TranscriptMonitor {
     this.indexer = new BackgroundIndexer({
       takeFiles: () => this.watcher.takeDeferredFiles(),
       parseFile: (p) => this.watcher.parseFile(p),
-      summarize: (events) =>
+      summarize: (events, file) =>
         new SessionStore({
           clock: () => Date.now() / 1000,
           isSessionLive: () => false,
           store: null,
-        }).summarizeOffline(events),
+        }).summarizeOffline(events, this.accountLabelOf(this.watcher.findRoot(file))),
       write: (row) => persist.materializeSession(row),
       batchSize: this.discovery.backgroundBatchSize,
       intervalMs: this.discovery.backgroundIntervalMs,
@@ -615,8 +615,15 @@ export class TranscriptMonitor {
   searchRoots(): RootSpec[] {
     return this.watcher.roots.map((r) => ({
       path: r,
-      account: this.accountLabels.get(r) ?? deriveAccountLabel(r),
+      account: this.accountLabelOf(r),
     }));
+  }
+
+  /** Prefer an explicitly-configured prefs.roots label; otherwise derive it
+   * from the `.claude*` config-dir segment of the root so multi-account setups
+   * badge every session with zero config. */
+  private accountLabelOf(root: string): string | null {
+    return this.accountLabels.get(root) ?? deriveAccountLabel(root);
   }
 
   /**
@@ -660,12 +667,7 @@ export class TranscriptMonitor {
     // Before anything stores or broadcasts the event: move any inline image
     // bytes to the on-disk cache and leave a hash behind.
     stashEventImages(event);
-    // Prefer an explicitly-configured prefs.roots label; otherwise
-    // derive it from the `.claude*` config-dir segment of the root so
-    // multi-account setups badge every session with zero config.
-    const accountLabel = sourceRoot
-      ? (this.accountLabels.get(sourceRoot) ?? deriveAccountLabel(sourceRoot))
-      : null;
+    const accountLabel = sourceRoot ? this.accountLabelOf(sourceRoot) : null;
     for (const delta of this.store.apply(event, { accountLabel })) this.broadcast(delta);
     // Out-of-band auto-titler trigger sites.
     if (event.kind === 'user_text') {

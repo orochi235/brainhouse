@@ -34,6 +34,7 @@ import {
 } from './lib/panelOrder.ts';
 import { nextStyle, useStyle, useTheme } from './lib/preferences.ts';
 import { buildProjectRollups } from './lib/projectWidgets.ts';
+import { useProjectHistory } from './lib/useProjectHistory.ts';
 import { clearScrollPosition, pruneScrollPositions } from './lib/scrollMemory.ts';
 import { allocateSlots } from './lib/slotAllocator.ts';
 import { startMemTelemetry } from './lib/telemetry.ts';
@@ -290,6 +291,7 @@ function AppMain() {
     for (const id of blocked) out.delete(id);
     return out;
   }, [allPanels, prefs.blacklist.sessionIds]);
+  const projectHistory = useProjectHistory(prefs.blacklist.sessionIds);
 
   // Idle-defer macro layout: while the user is interacting with the page,
   // hold the previous `panels` snapshot so the grid + project widgets
@@ -617,9 +619,12 @@ function AppMain() {
 
   // Project widgets: one card per observed repo, with a rollup of
   // stats + recent sessions. Render after session cards in the grid.
-  // Auto-derived from `panels` — not allocator-managed (widgets have
+  // Auto-derived from `panels` and the server's history of reaped
+  // sessions — not allocator-managed (widgets have
   // self-contained visibility rules, TBD).
-  const allProjectRollups = buildProjectRollups(stablePanels).filter(
+  const allProjectRollups = buildProjectRollups(stablePanels, projectHistory, {
+    isPinned: (id) => pinned.has(id),
+  }).filter(
     // Sticky widget hide (see useHiddenWidgets) — presence means hidden,
     // independent of project activity, so dismissing an active project's
     // widget actually keeps it gone.

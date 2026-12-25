@@ -16,6 +16,7 @@ import { type Event, hasTag } from './parser.js';
 import type { PeerIdentity } from './peerRegistry.js';
 import type { EventIndexRow, PanelRow, SessionSummaryRow, Store } from './store.js';
 import { aiTitleOf } from './titler.js';
+import { inputEquivalentTokens } from './tokenPricing.js';
 import { addUsage, emptyPanelTokens, type PanelTokens } from './tokens.js';
 
 const repoRootCache = new Map<string, string | null>();
@@ -570,10 +571,10 @@ export class SessionStore {
    * SessionStore (store=null) so the apply() mutations and discarded deltas
    * never reach a live subscriber. Returns null if the events produced no
    * parent panel. */
-  summarizeOffline(events: Event[]): SessionSummaryRow | null {
+  summarizeOffline(events: Event[], accountLabel: string | null = null): SessionSummaryRow | null {
     let sessionId: string | null = null;
     for (const event of events) {
-      this.apply(event); // deltas discarded; this.store is null on throwaway
+      this.apply(event, { accountLabel }); // deltas discarded; this.store is null on throwaway
       if (!event.agent_id) sessionId = event.session_id;
     }
     if (!sessionId) return null;
@@ -1005,6 +1006,10 @@ export class SessionStore {
 
   panel(panelId: string): Panel | undefined {
     return this.panels.get(panelId);
+  }
+
+  panelIds(): string[] {
+    return Array.from(this.panels.keys());
   }
 
   /** True if this store holds a non-binned panel for the id. Clients may still
@@ -1887,6 +1892,7 @@ export function buildSessionSummary(
     unique_files_touched: Object.keys(fileEdits).length,
     tool_mix_json: JSON.stringify(toolMix),
     key_files_json: JSON.stringify(topFiles),
+    total_tokens: inputEquivalentTokens(p.tokens),
     key_decisions: lastAsst ? lastAsst.slice(0, 500) : null,
     open_threads_json: null, // populated by later passes
     pinned_checklist_json: null, // populated by later passes

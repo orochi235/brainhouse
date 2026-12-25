@@ -6,15 +6,17 @@
  * metadata header (cwd, account, theme), aggregate stats (sessions,
  * files, tokens), and a list of recent parent sessions for inspection.
  *
- * Lifecycle: auto-derived from observed panels — any cwd that's been
- * seen produces one widget keyed by `deriveWorktree(cwd).repo` (or the
- * cwd's last segment when it isn't a worktree). Worktrees of the same
- * repo collapse to one widget. Widgets are *not* part of the slot
- * allocator — they render unconditionally for every known project (or
- * every non-excluded one once an exclusion pref lands). The grid layout
- * counts them as additional cells alongside session cards.
+ * Lifecycle: auto-derived from observed panels, plus the server's history of
+ * the sessions that have since been reaped (`useProjectHistory`). Any cwd
+ * that's been seen produces one widget keyed by its repo root (or, failing
+ * that, by worktree or last path segment). Worktrees of the same repo collapse
+ * to one widget. Widgets are *not* part of the slot allocator — they render
+ * unconditionally for every known project (or every non-excluded one once an
+ * exclusion pref lands). The grid layout counts them as additional cells
+ * alongside session cards.
  */
 
+import type { ProjectRollups } from '@server/projectRollups.ts';
 import type { PanelDto } from '@server/session.ts';
 import type { PanelState } from '../useDeltaStream.ts';
 import { inputEquivalentTokens } from './tokenCost.ts';
@@ -54,18 +56,19 @@ export interface ProjectRollup {
   /** Account label if multiple accounts/roots are configured; null if
    * the only-account case applies (header omits the chip). */
   account_label: string | null;
-  /** `.hued` theme stamped on the most-recent panel for this project.
+  /** The project's `.hued` theme, from its most-recent panel or its history.
    * Null when the user hasn't configured a `.hued` file. */
   theme: PanelDto['theme'];
   /** Count of *parent* sessions seen for this project (subagents
    * excluded). */
   sessionCount: number;
-  /** Unique file paths touched across all panels in this project, derived
-   * from `Read`/`Edit`/`Write`/`MultiEdit` tool_use events. Best-effort —
-   * v0 walks loaded events, so reaped panels' files don't count. */
+  /** Unique file paths touched: the larger of those in loaded
+   * `Read`/`Edit`/`Write`/`MultiEdit` events and those in the history's lists
+   * of key files. The two overlap, so their sum would count files twice. */
   fileCount: number;
-  /** Sum of input-equivalent tokens across all panels in this project. */
-  totalTokens: number;
+  /** Sum of input-equivalent tokens across all sessions in this project. Null
+   * when none of them is loaded or had its tokens recorded. */
+  totalTokens: number | null;
   /** Most-recently-active parent sessions, capped. Each entry can be
    * clicked to surface the underlying panel. */
   recentSessions: ProjectRollupSessionRow[];
@@ -73,6 +76,9 @@ export interface ProjectRollup {
 
 const FILE_TOOL_NAMES = new Set(['Read', 'Edit', 'Write', 'MultiEdit']);
 const RECENT_SESSIONS_CAP = 8;
+/** How long a project keeps its widget after its last session was reaped,
+ * unless the widget is pinned. */
+export const REAPED_PROJECT_MAX_AGE_SECONDS = 30 * 86_400;
 
 /** Project-widget aggregate status — collapses every session in the
  * rollup into one of the canonical panel statuses for use with
@@ -90,7 +96,10 @@ export function aggregateProjectStatus(rollup: ProjectRollup): {
 } {
   const rows = rollup.recentSessions;
   if (rows.length === 0) {
-    return { status: 'mini', ended: false, awaitingInput: false };
+    // Sessions but no rows: all of them have been reaped.
+    return rollup.sessionCount > 0
+      ? { status: 'done', ended: true, awaitingInput: false }
+      : { status: 'mini', ended: false, awaitingInput: false };
   }
   let live = false;
   let done = false;
@@ -184,11 +193,18 @@ export function deriveProjectWidgets(panels: Map<string, PanelState>): ProjectWi
 }
 
 /**
- * Walk panels once and produce a rollup keyed by project key. Returns
- * rollups in the same order as `deriveProjectWidgets` (most-recent
- * project first).
+ * Walk panels once and produce a rollup keyed by project key, most-recent
+ * project first. `history` adds the sessions that have no panel anymore; one
+ * that has both counts from its panel, which is fresher.
  */
-export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRollup[] {
+export function buildProjectRollups(
+  panels: Map<string, PanelState>,
+  history: ProjectRollups | null = null,
+  {
+    now = Date.now() / 1000,
+    isPinned = () => false,
+  }: { now?: number; isPinned?: (widgetId: string) => boolean } = {},
+): ProjectRollup[] {
   type Acc = {
     repo: string;
     cwd: string;
@@ -196,30 +212,36 @@ export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRol
     theme: PanelDto['theme'];
     account_label: string | null;
     sessionCount: number;
-    totalTokens: number;
+    totalTokens: number | null;
     files: Set<string>;
+    historyFiles: number;
     sessions: ProjectRollupSessionRow[];
   };
   const byKey = new Map<string, Acc>();
-
-  for (const p of panels.values()) {
-    const proj = projectKeyForPanel(p);
-    if (!proj) continue;
+  const accFor = (proj: { repo: string; key: string }, cwd: string): Acc => {
     let acc = byKey.get(proj.key);
     if (!acc) {
       acc = {
         repo: proj.repo,
-        cwd: p.cwd ?? '',
+        cwd,
         last_event_at: 0,
         theme: null,
         account_label: null,
         sessionCount: 0,
-        totalTokens: 0,
+        totalTokens: null,
         files: new Set(),
+        historyFiles: 0,
         sessions: [],
       };
       byKey.set(proj.key, acc);
     }
+    return acc;
+  };
+
+  for (const p of panels.values()) {
+    const proj = projectKeyForPanel(p);
+    if (!proj) continue;
+    const acc = accFor(proj, p.cwd ?? '');
     // Latest-wins for representative metadata (cwd, theme, account_label).
     // Prefer `repo_root` over `cwd` when available so the widget header
     // names the project, not whichever subdir the latest session
@@ -231,7 +253,7 @@ export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRol
       if (p.theme) acc.theme = p.theme;
       if (p.account_label) acc.account_label = p.account_label;
     }
-    acc.totalTokens += inputEquivalentTokens(p.tokens);
+    acc.totalTokens = (acc.totalTokens ?? 0) + inputEquivalentTokens(p.tokens);
     for (const f of filesTouched(p.events)) acc.files.add(f);
     if (p.kind === 'parent') {
       acc.sessionCount += 1;
@@ -248,6 +270,37 @@ export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRol
     }
   }
 
+  for (const h of history?.projects ?? []) {
+    const proj = projectKeyForPanel({ cwd: null, repo_root: h.repo_root });
+    if (!proj) continue;
+    const reaped = !byKey.has(proj.key);
+    if (
+      reaped &&
+      now - h.last_event_at > REAPED_PROJECT_MAX_AGE_SECONDS &&
+      !isPinned(`project:${proj.key}`)
+    ) {
+      continue;
+    }
+    const acc = accFor(proj, h.repo_root);
+    acc.sessionCount += h.session_count;
+    if (h.total_tokens !== null) acc.totalTokens = (acc.totalTokens ?? 0) + h.total_tokens;
+    acc.historyFiles = h.file_count;
+    acc.theme ??= h.theme;
+    if (h.account_label && (!acc.account_label || h.last_event_at > acc.last_event_at)) {
+      acc.account_label = h.account_label;
+    }
+    acc.last_event_at = Math.max(acc.last_event_at, h.last_event_at);
+  }
+  for (const share of history?.loaded ?? []) {
+    // Already counted from its panel above.
+    if (!panels.has(share.session_id)) continue;
+    const proj = projectKeyForPanel({ cwd: null, repo_root: share.repo_root });
+    const acc = proj && byKey.get(proj.key);
+    if (!acc) continue;
+    acc.sessionCount -= share.session_count;
+    if (acc.totalTokens !== null) acc.totalTokens -= share.total_tokens ?? 0;
+  }
+
   const rollups: ProjectRollup[] = [];
   for (const [key, acc] of byKey) {
     acc.sessions.sort((a, b) => b.last_event_at - a.last_event_at);
@@ -262,7 +315,7 @@ export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRol
       account_label: acc.account_label,
       theme: acc.theme,
       sessionCount: acc.sessionCount,
-      fileCount: acc.files.size,
+      fileCount: Math.max(acc.files.size, acc.historyFiles),
       totalTokens: acc.totalTokens,
       recentSessions: acc.sessions.slice(0, RECENT_SESSIONS_CAP),
     });

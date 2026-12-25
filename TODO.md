@@ -95,8 +95,8 @@ Still on the table (no urgency):
 
 ## Project widgets
 
-Scaffolding landed: one card per observed repo, auto-derived from the
-cwds of currently-loaded panels. Same outer dimensions as a session
+One card per repo, from the loaded panels plus the server's totals over
+`session_summary` (`projects.rollup`). Same outer dimensions as a session
 `PanelCard`. Lives at
 `client/src/lib/projectWidgets.ts` + `components/ProjectWidgetCard.tsx`,
 rendered in the grid after session cards (`App.tsx`). Counts as
@@ -104,54 +104,6 @@ additional cells in `useGridLayout`; **not** part of the slot allocator
 — widgets have self-contained visibility rules.
 
 Open follow-ups:
-- **[NEXT] Server-side backfill from session_summary**. Today the
-  widget enumerates projects + computes stats from the in-memory
-  `panels` map only — so a repo whose sessions have all reaped
-  vanishes from the UI, and historical stats are lost. The
-  architecture should layer-cake (not swiss-cheese): SQLite →
-  server tRPC → client hook → widget, no cross-cuts.
-
-  Implementation sketch:
-    1. `server/src/store.ts`: new query `getProjectRollups()` that
-       hits `session_summary` (already has `cwd`, `started_at`,
-       `ended_at`, `account_label`, `unique_files_touched`,
-       `event_count`, `title`). Group by `cwd` at the SQL layer;
-       client collapses worktrees → repo via `deriveWorktree`.
-       Return shape:
-         - `cwdRollups: { cwd, sessionCount, fileCount,
-            accountLabel, lastEventAt }[]`
-         - `recentSessions: { sessionId, title, cwd, accountLabel,
-            startedAt, endedAt }[]` (cap ~200, most-recent first)
-    2. `server/src/trpc.ts`: `projects.rollup` query procedure.
-    3. `client/src/lib/projectWidgets.ts`: replace
-       `buildProjectRollups(panels)` with a hook
-       `useProjectRollups()` that fetches via tRPC, then *merges*
-       in-memory `panels` for live sessions (which aren't in
-       session_summary yet — they materialize on
-       end-of-session). Merge rule: a session present in both
-       (rare — only for ended-but-still-loaded panels) prefers
-       the in-memory copy for freshest status/title.
-    4. Re-fetch policy: once on mount, once per N minutes (or on
-       window focus). The data shifts only on session-end, so
-       polling at panel-tick cadence is overkill.
-
-  **Multi-account collision** (load-bearing): a single repo can
-  have sessions under multiple accounts over time (e.g.
-  `simpluris` had .claude commits 38 days ago, switched to
-  .claude-pw recently). Group-by-repo MUST pick the *most-recent*
-  `account_label` per repo, not the oldest, not a list. The
-  client-side rollup already does latest-wins for theme/cwd; the
-  server query should do the same for accountLabel: take it from
-  the row with `MAX(ended_at)` per cwd, then on the client take
-  it from the most-recent cwd per repo.
-
-  **Tokens**: not in `session_summary` today. Either add a
-  `total_tokens REAL` column (cheap; populate from
-  `panel.tokens` at materialize time) or compute on demand from
-  `events_index` resource_usage rows. Adding the column is the
-  simpler call. Migration: column is nullable, existing rows
-  get null, new rows populate. Display: show "—" when null.
-
 - **Content**: activity sparkline, key files surfaced from
   `key_files_json`, last-prompt summary surfaced from
   `key_decisions`. All already in `session_summary`.
@@ -226,9 +178,9 @@ spend is metered in its own bucket too (`titler_usage` table, rollup in
 the Stats view).
 
 Still open:
-- Rate-per-minute while live + per-project rollup ("~3M tokens in
-  ~/src/foo this week"). Needs session_summary to carry the totals so
-  the rollup survives panel reaping.
+- Rate-per-minute while live + per-project rollup over a time span ("~3M
+  tokens in ~/src/foo this week"). `session_summary.total_tokens` has each
+  session's lifetime total.
 - Per-project budget prefs that flash the panel when crossed.
 - Foreign-hook overhead estimation (option #2 from the discussion):
   detect hook-injected text in the JSONL even when it's not from a
@@ -256,7 +208,7 @@ in a format where we could compose diagrams out of many of those."
 ## Token capsule: pricing-table maintenance
 The headline number is input-equivalent (sum × billing coefficient) and the
 tooltip carries a $ estimate, both from the per-model table in
-`client/src/lib/tokenCost.ts` (prices read 2026-12-25). A model that ships
+`server/src/tokenPricing.ts` (prices read 2026-12-25). A model that ships
 after that shows no $ until it is added. Consider a build-time pull from a
 versioned source rather than a hand-maintained table.
 

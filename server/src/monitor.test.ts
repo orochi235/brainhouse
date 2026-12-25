@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -273,6 +273,49 @@ describe('TranscriptMonitor', () => {
     expect(monitor.store.panel('sub1')?.ended).toBe(true);
     // Parent is never marked ended on subagent_stop.
     expect(monitor.store.panel('S')?.ended).toBe(false);
+  });
+
+  it('the background indexer records the account and the tokens of an old session', async () => {
+    const { Store } = await import('./store.js');
+    const store = Store.open(':memory:');
+    const home = await mkdtemp(path.join(tmpdir(), 'brainhouse-indexer-'));
+    const root = path.join(home, '.claude-pw', 'projects');
+    const file = path.join(root, '-x', 'old-1.jsonl');
+    const threeDaysAgo = Date.now() / 1000 - 3 * 86_400;
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      `${JSON.stringify({
+        type: 'assistant',
+        uuid: 'a1',
+        sessionId: 'old-1',
+        timestamp: new Date(threeDaysAgo * 1000).toISOString(),
+        cwd: '/x',
+        message: { role: 'assistant', content: 'hi', usage: { input_tokens: 3, output_tokens: 2 } },
+      })}\n`,
+    );
+    utimesSync(file, threeDaysAgo, threeDaysAgo);
+    const monitor = new TranscriptMonitor({
+      roots: [root],
+      hookEventsDir: null,
+      store,
+      discovery: {
+        uiWindowSeconds: 86_400,
+        backgroundMaxAgeSeconds: 30 * 86_400,
+        backgroundBatchSize: 1,
+        backgroundIntervalMs: 0,
+      },
+    });
+    try {
+      await monitor.start({ watch: false });
+      await vi.waitFor(() => expect(store.getSession('old-1')).not.toBeNull());
+      expect(store.getSession('old-1')).toMatchObject({ account_label: 'PW', total_tokens: 13 });
+      expect(monitor.store.panelIds()).toEqual([]);
+    } finally {
+      await monitor.stop();
+      store.close();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('Stop hook materializes a session_summary with hook_stop provenance', async () => {
@@ -1033,6 +1076,7 @@ describe('TranscriptMonitor', () => {
           unique_files_touched: 0,
           tool_mix_json: '{}',
           key_files_json: '[]',
+          total_tokens: null,
           key_decisions: null,
           open_threads_json: null,
           pinned_checklist_json: null,
@@ -1131,6 +1175,7 @@ describe('TranscriptMonitor', () => {
           unique_files_touched: 0,
           tool_mix_json: '{}',
           key_files_json: '[]',
+          total_tokens: null,
           key_decisions: null,
           open_threads_json: null,
           pinned_checklist_json: null,
@@ -1231,6 +1276,7 @@ describe('TranscriptMonitor', () => {
           unique_files_touched: 0,
           tool_mix_json: '{}',
           key_files_json: '[]',
+          total_tokens: null,
           key_decisions: null,
           open_threads_json: null,
           pinned_checklist_json: null,

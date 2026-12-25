@@ -619,7 +619,7 @@ UI/server is meant to uphold. New entries go at the bottom.
   project widget's total weighs the same way. After a model switch, each
   model's tokens keep that model's discount and price.
   The chip stays in token units; a $ estimate (via the per-model
-  pricing table in `client/src/lib/tokenCost.ts`) appears only in the
+  pricing table in `server/src/tokenPricing.ts`) appears only in the
   hover tooltip alongside per-bucket counts and the raw sum. A model missing
   from that table gets no estimate, never its family's price, and neither
   does a session that used one. The chip
@@ -708,9 +708,18 @@ UI/server is meant to uphold. New entries go at the bottom.
   activity. Without this, old sessions that have aged out of the
   live→done→mini→removed lifecycle would silently disappear from the
   widget — the table that's a project's primary "what have we done
-  here" surface. Per-row tokens for historical rows are 0 (session
-  summary doesn't store the total) and the widget-level token + file
-  stats remain in-memory-only.
+  here" surface.
+- **A project widget outlives its sessions' panels.** Its session, token, and
+  file counts cover every session ever summarized in the repo, from
+  `trpc.projects.rollup`, asked for on mount, on window focus, and every five
+  minutes. A session that still has a panel counts from the panel, so nothing
+  counts twice. The files are a lower bound, since a summary lists only the
+  files edited most, and the tokens leave out sessions summarized before
+  their totals were recorded ("—" when that is all of them). Once its last
+  session is reaped, a repo keeps its widget for 30 days after that
+  session's last activity, or for good if pinned. Its account is that of the
+  latest session. Blacklisted sessions count nowhere, and neither do reaped
+  ones that ran outside any repo.
 - **A restart never empties a session's summary.** The replayed hooks end
   turns and sessions before their transcripts are read again, when a panel
   holds no events, so a panel without events leaves an existing

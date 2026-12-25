@@ -39,6 +39,7 @@ function summaryRow(sessionId: string, rolledUpAt: number) {
     unique_files_touched: 0,
     tool_mix_json: '{}',
     key_files_json: '[]',
+    total_tokens: null,
     key_decisions: null,
     open_threads_json: null,
     pinned_checklist_json: null,
