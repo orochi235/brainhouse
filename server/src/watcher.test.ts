@@ -90,6 +90,36 @@ describe('TranscriptWatcher', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it('bootstrap knows how many files it has to read before it reads one', async () => {
+    const other = path.join(dir, 'b');
+    const subs = path.join(dir, 'a', 'sess-1', 'subagents');
+    mkdirSync(subs, { recursive: true });
+    mkdirSync(other);
+    const line = (id: string) => `${JSON.stringify(record(id, 'hi', id))}\n`;
+    writeFileSync(path.join(dir, 'a', 'sess-1.jsonl'), line('u1'));
+    writeFileSync(path.join(subs, 'agent-x.jsonl'), line('u2'));
+    writeFileSync(path.join(other, 'sess-2.jsonl'), line('u3'));
+    writeFileSync(path.join(other, 'sess-old.jsonl'), line('u4'));
+    const old = Date.now() / 1000 - 20_000;
+    utimesSync(path.join(other, 'sess-old.jsonl'), old, old);
+
+    const seen: unknown[] = [];
+    const w: TranscriptWatcher = new TranscriptWatcher(
+      [path.join(dir, 'a'), other],
+      (e) => seen.push([e.uuid, w.scan?.done, w.scan?.total]),
+      { bootstrapAgeSeconds: 10_000, deferredMaxAgeSeconds: 30_000 },
+    );
+    expect(w.scan).toBeNull();
+    await w.bootstrap();
+    expect(seen).toEqual([
+      ['u1:0', 0, 3],
+      ['u2:0', 1, 3],
+      ['u3:0', 2, 3],
+    ]);
+    expect(w.scan).toEqual({ done: 3, total: 3 });
+    expect(w.deferredCount).toBe(1);
+  });
+
   it('bootstrap reads a full jsonl file', async () => {
     const proj = path.join(dir, 'proj');
     mkdirSync(proj, { recursive: true });

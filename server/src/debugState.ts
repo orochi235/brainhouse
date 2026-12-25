@@ -11,7 +11,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { TranscriptMonitor } from './monitor.js';
+import type { ScanProgress, TranscriptMonitor } from './monitor.js';
 import { classifyPath } from './watcher.js';
 
 export interface DiskSessionRow {
@@ -41,7 +41,7 @@ export interface DebugState {
   };
   offsets: Array<{ file_path: string; byte_offset: number; file_size: number | null }>;
   subscribers: number;
-  watcher: { roots: string[] };
+  watcher: { roots: string[]; scan: ScanProgress };
 }
 
 /** Walk one root looking for parent jsonl files and their subagent dirs.
@@ -180,6 +180,6 @@ export async function collectDebugState(monitor: TranscriptMonitor): Promise<Deb
     reconciliation: { rows: reconciliationRows, rootCounts },
     offsets: offsetRows,
     subscribers: monitor.emitter.listenerCount('delta'),
-    watcher: { roots },
+    watcher: { roots, scan: monitor.scanProgress() },
   };
 }

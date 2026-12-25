@@ -22,15 +22,12 @@ Remaining smaller items, none currently painful:
   until its `hidden_at` row is cleared. Add a `show` affordance if that
   proves annoying.
 
-- **Scanner should know its remaining work, not fire blind.** The startup
-  scan currently emits updates as it stumbles across files, so the UI
-  churns through a mess of partial state until the flood subsides. If
-  feasible, have the scanner enumerate what it has yet to scan up front
-  (a work queue with a known size), so it can (a) report progress
-  ("142/600 sessions indexed"), (b) batch/suppress deltas until a
-  session's backlog is fully ingested, and (c) let the UI distinguish
-  "still catching up" from "live". Turns the cold-start experience from
-  a firehose into a progress bar.
+- **Show the startup scan's progress, and hold back partial panels.** The
+  scan lists its files before it reads them, and `trpc.scanProgress` says how
+  many are done, of how many (the debug tile shows it). Still to do: tell
+  "still catching up" from "live" in the UI, like a progress bar that goes
+  away once every transcript is read, and batch a session's deltas until its
+  backlog is fully ingested, so the UI stops churning through partial state.
 
 ## Memory-leak hunt — remaining items
 

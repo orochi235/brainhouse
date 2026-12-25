@@ -1,5 +1,6 @@
 import type { Event } from './parser.js';
 import type { SessionSummaryRow } from './store.js';
+import type { ScanCount } from './watcher.js';
 
 export interface IndexerDeps {
   /** Pull (and clear) the full set of outstanding files; the indexer paces
@@ -16,6 +17,7 @@ export interface IndexerDeps {
  * into session_summary, never creating panels or emitting deltas. */
 export class BackgroundIndexer {
   private stopped = false;
+  progress: Readonly<ScanCount> = { done: 0, total: 0 };
   constructor(private readonly deps: IndexerDeps) {}
 
   stop(): void {
@@ -27,6 +29,7 @@ export class BackgroundIndexer {
    * the pass. */
   async runToCompletion(): Promise<void> {
     const queue = this.deps.takeFiles();
+    this.progress = { done: 0, total: queue.length };
     let i = 0;
     while (i < queue.length && !this.stopped) {
       const batch = queue.slice(i, i + this.deps.batchSize);
@@ -40,6 +43,8 @@ export class BackgroundIndexer {
           if (row) this.deps.write(row);
         } catch {
           // skip unreadable/unparseable file
+        } finally {
+          this.progress = { done: this.progress.done + 1, total: queue.length };
         }
       }
       if (i < queue.length && !this.stopped && this.deps.intervalMs > 0) {

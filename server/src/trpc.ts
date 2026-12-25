@@ -523,6 +523,10 @@ export const appRouter = t.router({
    * filters. Not part of the normal client/server contract. */
   debugState: t.procedure.query(({ ctx }) => collectDebugState(ctx.monitor)),
 
+  /** How many transcripts the startup scan and the background indexer have
+   * read, of how many. Cheap to poll, unlike `debugState`. */
+  scanProgress: t.procedure.query(({ ctx }) => ctx.monitor.scanProgress()),
+
   /** Lazy scroll-back: re-parse a panel's transcript JSONL and return the
    * `limit` events immediately before the oldest of `beforeUuids` it has. Read-only; the full
    * history lives in the JSONL, not the in-memory live window. */

@@ -62,6 +62,12 @@ export function classifyPath(p: string): PathInfo | null {
  * panel with an owning-account label. */
 export type EventListener = (event: Event, sourceRoot: string) => void;
 
+/** How far a pass over a known number of files has got. */
+export interface ScanCount {
+  done: number;
+  total: number;
+}
+
 export interface WatcherOptions {
   bootstrapAgeSeconds?: number;
   /** Parent files older than `bootstrapAgeSeconds` but with mtime within
@@ -88,6 +94,8 @@ export class TranscriptWatcher {
   private readonly bootstrapAgeSeconds: number;
   private readonly deferredMaxAgeSeconds: number;
   private readonly deferred: string[] = [];
+  /** The startup scan's progress. Null until it has listed its files. */
+  scan: Readonly<ScanCount> | null = null;
   private readonly chokidarOptions: ChokidarOptions;
   private readonly offsets = new Map<string, number>();
   private readonly store: Store | null;
@@ -157,6 +165,18 @@ export class TranscriptWatcher {
   }
 
   async bootstrap(): Promise<void> {
+    const files = await this.bootstrapFiles();
+    this.scan = { done: 0, total: files.length };
+    for (const [i, file] of files.entries()) {
+      await this.processPath(file);
+      this.scan = { done: i + 1, total: files.length };
+    }
+  }
+
+  /** List what the startup scan has to read, in reading order, and set aside
+   * the older parent transcripts for the background indexer. */
+  private async bootstrapFiles(): Promise<string[]> {
+    const toRead: string[] = [];
     const cutoff = Date.now() / 1000 - this.bootstrapAgeSeconds;
     for (const root of this.roots) {
       if (!existsSync(root)) continue;
@@ -196,7 +216,7 @@ export class TranscriptWatcher {
           continue;
         }
         liveSessions.add(info.session_id);
-        await this.processPath(file);
+        toRead.push(file);
       }
       for (const file of subagentFiles) {
         const info = classifyPath(file);
@@ -213,9 +233,15 @@ export class TranscriptWatcher {
           }
           if (mtime < cutoff) continue;
         }
-        await this.processPath(file);
+        toRead.push(file);
       }
     }
+    return toRead;
+  }
+
+  /** How many files wait to be handed off by {@link takeDeferredFiles}. */
+  get deferredCount(): number {
+    return this.deferred.length;
   }
 
   /** True when the store already holds a session_summary for this session

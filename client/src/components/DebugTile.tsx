@@ -508,6 +508,10 @@ function ServerContents({
   return <DebugContents state={state} clientPanelIds={new Set(client.allPanels.keys())} />;
 }
 
+function scanLabel(count: { done: number; total: number } | null): string {
+  return count ? `${count.done}/${count.total}` : 'listing…';
+}
+
 function DebugContents({
   state,
   clientPanelIds,
@@ -545,6 +549,14 @@ function DebugContents({
             <tr>
               <td>delta subscribers</td>
               <td>{state.subscribers}</td>
+            </tr>
+            <tr>
+              <td>transcripts scanned</td>
+              <td>{scanLabel(state.watcher.scan.transcripts)}</td>
+            </tr>
+            <tr>
+              <td>older sessions summarized</td>
+              <td>{scanLabel(state.watcher.scan.background)}</td>
             </tr>
           </tbody>
         </table>

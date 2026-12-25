@@ -28,7 +28,7 @@ import type { Store } from './store.js';
 import { type PanelTheme, readPanelTheme } from './theme.js';
 import { isSubstantiveAssistantText, Titler } from './titler.js';
 import { makeCliTitlerClient } from './titlerCli.js';
-import { TranscriptWatcher } from './watcher.js';
+import { type ScanCount, TranscriptWatcher } from './watcher.js';
 
 export interface MonitorOptions {
   roots: string[];
@@ -78,6 +78,14 @@ export interface MonitorOptions {
   /** Transcript search. Told about every transcript the watcher reads new
    * lines from, and about root changes. */
   search?: SearchService | null;
+}
+
+export interface ScanProgress {
+  /** Recent transcripts, read into panels at startup. Null while still being
+   * listed. Panels are partial until all of them are done. */
+  transcripts: ScanCount | null;
+  /** Older sessions, summarized in the background afterwards. */
+  background: ScanCount;
 }
 
 const DEFAULT_EVENTS_RETENTION_DAYS = 30;
@@ -309,6 +317,16 @@ export class TranscriptMonitor {
       intervalMs: this.discovery.backgroundIntervalMs,
     });
     void this.indexer.runToCompletion();
+  }
+
+  /** How much of the startup scan is left. */
+  scanProgress(): ScanProgress {
+    const waiting = this.watcher.deferredCount;
+    return {
+      transcripts: this.watcher.scan,
+      background:
+        waiting > 0 || !this.indexer ? { done: 0, total: waiting } : this.indexer.progress,
+    };
   }
 
   private themePollHandle: NodeJS.Timeout | null = null;

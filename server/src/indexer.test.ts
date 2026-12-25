@@ -39,6 +39,28 @@ describe('BackgroundIndexer', () => {
     expect(written.sort()).toEqual(['a', 'b', 'c']);
   });
 
+  it('counts files done, a bad one included, against the whole queue', async () => {
+    const { written, deps } = fakeDeps(['a.jsonl', 'bad.jsonl', 'c.jsonl']);
+    const seen: Array<[number, number]> = [];
+    const ix: BackgroundIndexer = new BackgroundIndexer({
+      ...deps,
+      parseFile: async (p) => {
+        seen.push([ix.progress.done, ix.progress.total]);
+        if (p === 'bad.jsonl') throw new Error('unreadable');
+        return deps.parseFile(p);
+      },
+    });
+    expect(ix.progress).toEqual({ done: 0, total: 0 });
+    await ix.runToCompletion();
+    expect(seen).toEqual([
+      [0, 3],
+      [1, 3],
+      [2, 3],
+    ]);
+    expect(ix.progress).toEqual({ done: 3, total: 3 });
+    expect(written).toEqual(['a', 'c']);
+  });
+
   it('stop() halts further ticks', async () => {
     const { written, deps } = fakeDeps(['a.jsonl', 'b.jsonl', 'c.jsonl', 'd.jsonl']);
     const ix = new BackgroundIndexer({ ...deps, batchSize: 1, intervalMs: 5 });

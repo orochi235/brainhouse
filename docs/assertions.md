@@ -724,6 +724,10 @@ UI/server is meant to uphold. New entries go at the bottom.
   turns and sessions before their transcripts are read again, when a panel
   holds no events, so a panel without events leaves an existing
   `session_summary` row alone.
+- **The startup scan knows how much is left.** It lists every transcript it
+  has to read before it reads the first, so `trpc.scanProgress` can say how
+  many are done, of how many, for the recent ones and for the older ones
+  summarized in the background.
 - **Ephemeral UI state** — drag-hover ghosts, lightbox open/closed,
   scroll positions — lives in component state or `sessionStorage` and
   doesn't outlive the tab.

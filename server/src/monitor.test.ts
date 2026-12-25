@@ -307,8 +307,16 @@ describe('TranscriptMonitor', () => {
       },
     });
     try {
+      expect(monitor.scanProgress()).toEqual({
+        transcripts: null,
+        background: { done: 0, total: 0 },
+      });
       await monitor.start({ watch: false });
       await vi.waitFor(() => expect(store.getSession('old-1')).not.toBeNull());
+      expect(monitor.scanProgress()).toEqual({
+        transcripts: { done: 0, total: 0 },
+        background: { done: 1, total: 1 },
+      });
       expect(store.getSession('old-1')).toMatchObject({ account_label: 'PW', total_tokens: 13 });
       expect(monitor.store.panelIds()).toEqual([]);
     } finally {
