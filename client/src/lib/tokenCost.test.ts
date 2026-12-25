@@ -55,22 +55,47 @@ describe('inputEquivalentTokens', () => {
     expect(inputEquivalentTokens(raw)).toBe(10_000);
   });
 
+  it("follows the model's cache-read discount", () => {
+    const t = { input: 0, cache_create: 0, cache_read: 100_000, output: 0 };
+    expect(inputEquivalentTokens({ ...t, model: 'claude-opus-4-8' })).toBe(10_000);
+    expect(inputEquivalentTokens({ ...t, model: 'claude-opus-5-6' })).toBe(5_000);
+    expect(inputEquivalentTokens({ ...t, model: 'claude-fable-5-2' })).toBe(2_500);
+  });
+
   it('returns 0 for an empty bucket set', () => {
     expect(inputEquivalentTokens({ input: 0, cache_create: 0, cache_read: 0, output: 0 })).toBe(0);
   });
 });
 
 describe('estimateCostUsd', () => {
-  it('prices opus-4 at the public rate', () => {
-    // 1M input alone = $15.
-    const usd = estimateCostUsd({
-      model: 'claude-opus-4-7',
-      input: 1_000_000,
-      output: 0,
-      cache_create: 0,
-      cache_read: 0,
-    });
-    expect(usd).toBeCloseTo(15, 5);
+  const M = 1_000_000;
+
+  // Published USD per 1M tokens: input, 5-minute cache write, cache read, output.
+  it.each([
+    ['claude-fable-5-2', 8, 10, 0.2, 40],
+    ['claude-fable-5-1', 10, 12.5, 0.25, 50],
+    ['claude-fable-5', 10, 12.5, 1, 50],
+    ['claude-opus-5-6', 4, 5, 0.2, 20],
+    ['claude-opus-5', 5, 6.25, 0.5, 25],
+    ['claude-opus-4-7', 5, 6.25, 0.5, 25],
+    ['claude-opus-4-1-20250805', 15, 18.75, 1.5, 75],
+    ['claude-opus-4-20250514', 15, 18.75, 1.5, 75],
+    ['claude-sonnet-5-6', 2, 2.5, 0.1, 10],
+    ['claude-sonnet-5', 2, 2.5, 0.2, 10],
+    ['claude-sonnet-4-6', 3, 3.75, 0.3, 15],
+    ['claude-haiku-4-5-20251001', 1, 1.25, 0.1, 5],
+  ])('prices %s at the published rates', (model, input, cacheCreate, cacheRead, output) => {
+    const none = { model, input: 0, output: 0, cache_create: 0, cache_read: 0 };
+    expect(estimateCostUsd({ ...none, input: M })).toBeCloseTo(input, 5);
+    expect(estimateCostUsd({ ...none, cache_create: M })).toBeCloseTo(cacheCreate, 5);
+    expect(estimateCostUsd({ ...none, cache_read: M })).toBeCloseTo(cacheRead, 5);
+    expect(estimateCostUsd({ ...none, output: M })).toBeCloseTo(output, 5);
+  });
+
+  it('prices no model by its family, nor one whose price depends on each prompt', () => {
+    const t = { input: M, output: 0, cache_create: 0, cache_read: 0 };
+    expect(estimateCostUsd({ ...t, model: 'claude-opus-5-99' })).toBeNull();
+    expect(estimateCostUsd({ ...t, model: 'claude-haiku-5-5' })).toBeNull();
   });
 
   it('returns null when the model is unknown', () => {

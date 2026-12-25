@@ -254,12 +254,16 @@ shows what comes in, what transforms it, and what goes out, and ideally
 in a format where we could compose diagrams out of many of those."
 
 ## Token capsule: pricing-table maintenance
-The headline number is now input-equivalent (sum × billing coefficient)
-and the tooltip carries a $ estimate via a per-model pricing table at
-`client/src/lib/tokenCost.ts`. The remaining work is keeping that
-table in sync with Anthropic's published rates and extending the
-prefix list as new model families ship. Consider a build-time pull
-from a versioned source rather than a hand-maintained constant.
+The headline number is input-equivalent (sum × billing coefficient) and the
+tooltip carries a $ estimate, both from the per-model table in
+`client/src/lib/tokenCost.ts` (prices read 2026-12-25). A model that ships
+after that shows no $ until it is added. Consider a build-time pull from a
+versioned source rather than a hand-maintained table.
+
+Not priced right yet, because a panel keeps only running totals: Claude Haiku
+5.5 (its price depends on each request's prompt length, so it shows no $),
+1-hour cache writes (billed ×2, counted ×1.25), and a session that switched
+models (all of it is priced at the last one).
 
 ## Onboarding flow: install hooks + edit user prompts
 We already have `brainhouse init` (in `bin/init.js`) that wires the

@@ -12,12 +12,12 @@
 import type { PanelState } from '../useDeltaStream.ts';
 import { formatTokens } from '../lib/format.ts';
 import {
-  TOKEN_COEFFICIENTS,
   cacheHealth,
   cacheHitRate,
   estimateCostUsd,
   formatUsd,
   inputEquivalentTokens,
+  tokenCoefficients,
 } from '../lib/tokenCost.ts';
 
 type Tokens = PanelState['tokens'];
@@ -25,15 +25,15 @@ type Tokens = PanelState['tokens'];
 const BUCKET_ROWS: Array<{
   key: 'input' | 'cache_create' | 'cache_read' | 'output';
   label: string;
-  coef: number;
 }> = [
-  { key: 'input', label: 'input', coef: TOKEN_COEFFICIENTS.input },
-  { key: 'cache_create', label: 'cache create', coef: TOKEN_COEFFICIENTS.cache_create },
-  { key: 'cache_read', label: 'cache read', coef: TOKEN_COEFFICIENTS.cache_read },
-  { key: 'output', label: 'output', coef: TOKEN_COEFFICIENTS.output },
+  { key: 'input', label: 'input' },
+  { key: 'cache_create', label: 'cache create' },
+  { key: 'cache_read', label: 'cache read' },
+  { key: 'output', label: 'output' },
 ];
 
 export function TokenTooltip({ tokens }: { tokens: Tokens }) {
+  const coef = tokenCoefficients(tokens.model);
   const weighted = inputEquivalentTokens(tokens);
   const rawTotal = tokens.input + tokens.output + tokens.cache_create + tokens.cache_read;
   const usd = estimateCostUsd(tokens);
@@ -49,7 +49,7 @@ export function TokenTooltip({ tokens }: { tokens: Tokens }) {
             <tr key={row.key}>
               <td className="label">{row.label}</td>
               <td className="num">{tokens[row.key].toLocaleString()}</td>
-              <td className="coef">×{row.coef}</td>
+              <td className="coef">×{coef[row.key]}</td>
             </tr>
           ))}
           <tr className="divider">
@@ -84,8 +84,8 @@ export function TokenTooltip({ tokens }: { tokens: Tokens }) {
           {(health === 'mixed' || health === 'poor') && (
             <p className="cache-note">
               {health === 'poor' ? 'Cache hit rate is low. ' : 'Cache hit rate is below typical. '}
-              Each cache miss re-bills the cached prefix at full input rate (10×
-              cache-read cost). Common causes: a 5-minute gap broke the cache TTL, the
+              Each cache miss re-bills the cached prefix at full input rate (
+              {Math.round(1 / coef.cache_read)}× cache-read cost). Common causes: a 5-minute gap broke the cache TTL, the
               system prompt prefix shifted between turns, or tools / MCP servers are
               loading in a different order each turn.
             </p>

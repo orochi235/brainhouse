@@ -2,25 +2,17 @@
  * Token weighting + cost estimation.
  *
  * Raw token totals overstate by ~5× in typical Claude Code sessions
- * because cache_read dominates the sum but is billed at 0.1× input. We
+ * because cache_read dominates the sum but costs a tenth of input or less. We
  * surface an input-equivalent total instead — sum each bucket weighted
  * by its billing coefficient — so the headline number tracks effective
- * usage. Coefficients are model-invariant across Anthropic's current
- * tiers (Opus / Sonnet / Haiku): only the absolute $/MTok shifts.
+ * usage. Output and cache writes cost the same multiple of input on every
+ * model; the cache-read discount depends on the model.
  *
  * Dollar estimates are computed alongside (looked up per-model) but the
  * UI deliberately keeps them in the tooltip, not the chip — live $
  * counters are stressful and tokens convey the same information at
  * lower stakes.
  */
-
-/** Billing coefficients relative to input tokens. */
-export const TOKEN_COEFFICIENTS = {
-  input: 1,
-  cache_create: 1.25,
-  cache_read: 0.1,
-  output: 5,
-} as const;
 
 export interface TokenBuckets {
   input: number;
@@ -30,39 +22,72 @@ export interface TokenBuckets {
   model?: string | null;
 }
 
-/** Weighted total, expressed in input-equivalent tokens. */
-export function inputEquivalentTokens(t: TokenBuckets): number {
-  return Math.round(
-    t.input * TOKEN_COEFFICIENTS.input +
-      t.cache_create * TOKEN_COEFFICIENTS.cache_create +
-      t.cache_read * TOKEN_COEFFICIENTS.cache_read +
-      t.output * TOKEN_COEFFICIENTS.output,
-  );
-}
-
-/** USD per 1M tokens, by bucket. `null` for unknown models. */
+/** What a model charges: USD per 1M input tokens, and a cache read's share of
+ * that. */
 interface ModelPricing {
   input: number;
-  output: number;
-  cache_create: number;
   cache_read: number;
 }
 
-/** Public pricing per 1M tokens. Update when Anthropic changes rates.
- * Keys match prefixes of `usage.model` on assistant events. Order
- * matters — first prefix match wins. */
-const PRICING: Array<[string, ModelPricing]> = [
-  ['claude-opus-4', { input: 15, output: 75, cache_create: 18.75, cache_read: 1.5 }],
-  ['claude-sonnet-4', { input: 3, output: 15, cache_create: 3.75, cache_read: 0.3 }],
-  ['claude-haiku-4', { input: 0.8, output: 4, cache_create: 1, cache_read: 0.08 }],
-];
+const STANDARD_CACHE_READ = 0.1;
 
+/** Anthropic's list prices, from platform.claude.com/docs/en/about-claude/pricing
+ * (read 2026-12-25). Listed model by model, not by family: a new model rarely
+ * keeps its predecessor's price, and no estimate beats a wrong one.
+ *
+ * Claude Haiku 5.5 is left out on purpose. A request costs five times as much
+ * once its prompt passes 100k tokens, and running totals can't say which did. */
+const PRICING: Record<string, ModelPricing> = {
+  'claude-fable-5-2': { input: 8, cache_read: 0.025 },
+  'claude-mythos-5-2': { input: 8, cache_read: 0.025 },
+  'claude-fable-5-1': { input: 10, cache_read: 0.025 },
+  'claude-mythos-5-1': { input: 10, cache_read: 0.025 },
+  'claude-fable-5': { input: 10, cache_read: STANDARD_CACHE_READ },
+  'claude-mythos-5': { input: 10, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-5-6': { input: 4, cache_read: 0.05 },
+  'claude-opus-5-5': { input: 4, cache_read: 0.05 },
+  'claude-opus-5': { input: 5, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-4-8': { input: 5, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-4-7': { input: 5, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-4-6': { input: 5, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-4-5': { input: 5, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-4-1': { input: 15, cache_read: STANDARD_CACHE_READ },
+  'claude-opus-4': { input: 15, cache_read: STANDARD_CACHE_READ },
+  'claude-sonnet-5-6': { input: 2, cache_read: 0.05 },
+  'claude-sonnet-5-5': { input: 2, cache_read: 0.05 },
+  'claude-sonnet-5': { input: 2, cache_read: STANDARD_CACHE_READ },
+  'claude-sonnet-4-6': { input: 3, cache_read: STANDARD_CACHE_READ },
+  'claude-sonnet-4-5': { input: 3, cache_read: STANDARD_CACHE_READ },
+  'claude-sonnet-4': { input: 3, cache_read: STANDARD_CACHE_READ },
+  'claude-haiku-4-5': { input: 1, cache_read: STANDARD_CACHE_READ },
+};
+
+/** Null for a model not in the table. Older ids carry a snapshot date
+ * (`claude-haiku-4-5-20251001`). */
 function pricingFor(model: string | null | undefined): ModelPricing | null {
-  if (!model) return null;
-  for (const [prefix, p] of PRICING) {
-    if (model.startsWith(prefix)) return p;
-  }
-  return null;
+  return (model && PRICING[model.replace(/-\d{8}$/, '')]) || null;
+}
+
+/** Billing coefficients relative to input tokens. An unknown model gets the
+ * standard cache-read rate. */
+export function tokenCoefficients(model: string | null | undefined) {
+  return {
+    input: 1,
+    cache_create: 1.25,
+    cache_read: pricingFor(model)?.cache_read ?? STANDARD_CACHE_READ,
+    output: 5,
+  };
+}
+
+/** Weighted total, expressed in input-equivalent tokens. */
+export function inputEquivalentTokens(t: TokenBuckets): number {
+  const coef = tokenCoefficients(t.model);
+  return Math.round(
+    t.input * coef.input +
+      t.cache_create * coef.cache_create +
+      t.cache_read * coef.cache_read +
+      t.output * coef.output,
+  );
 }
 
 /** Whether a panel's account bills at API list price, so an estimated `$`
@@ -86,14 +111,7 @@ export function isMeteredAccount(
 /** Estimated cost in USD. Returns null if the model isn't in our table. */
 export function estimateCostUsd(t: TokenBuckets): number | null {
   const p = pricingFor(t.model);
-  if (!p) return null;
-  return (
-    (t.input * p.input +
-      t.output * p.output +
-      t.cache_create * p.cache_create +
-      t.cache_read * p.cache_read) /
-    1_000_000
-  );
+  return p && (inputEquivalentTokens(t) * p.input) / 1_000_000;
 }
 
 /** Fraction of cacheable input traffic served from cache. Returns null

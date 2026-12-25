@@ -570,8 +570,8 @@ function PanelHeader({
   // (subagents run inside the parent process). Null hides the affordance.
   const itermGuid = panel.kind === 'parent' ? panel.iterm_session_id : null;
   // Headline is input-equivalent (each bucket × its billing coefficient)
-  // rather than a naive sum — cache_read dominates the raw total at 0.1×
-  // actual cost, so an unweighted sum overstates effective usage by ~5×.
+  // rather than a naive sum — cache_read dominates the raw total at a tenth
+  // of input's cost or less, so an unweighted sum overstates effective usage by ~5×.
   const totalTokens = inputEquivalentTokens(panel.tokens);
   // Live-$ on the chip: only when the user opted in (display.showCost) AND
   // this session's account bills at list price (a metered root). For

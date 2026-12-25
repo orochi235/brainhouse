@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { estimateCostUsd } from '../lib/tokenCost.ts';
 import { trpc } from '../trpc.ts';
 
 interface StatRow {
@@ -32,24 +33,16 @@ interface TitlerUsageRow {
   last_call: number;
 }
 
-// Anthropic API list prices per MTok (haiku-4-5 tier), used to estimate
-// api-path spend from tokens; the CLI path reports its own cost. If the
-// titler's model changes, update these alongside titler.ts.
-const PRICE_PER_MTOK: Record<string, { in: number; out: number; cacheWrite: number; cacheRead: number }> = {
-  'claude-haiku-4-5': { in: 1, out: 5, cacheWrite: 1.25, cacheRead: 0.1 },
-};
-
-function estimateCostUsd(r: TitlerUsageRow): number | null {
+/** The CLI path reports its own cost; the API path is priced from its tokens. */
+function titlerCostUsd(r: TitlerUsageRow): number | null {
   if (r.source === 'cli') return r.cost_usd;
-  const p = PRICE_PER_MTOK[r.model];
-  if (!p) return null;
-  return (
-    (r.input_tokens * p.in +
-      r.output_tokens * p.out +
-      r.cache_creation_input_tokens * p.cacheWrite +
-      r.cache_read_input_tokens * p.cacheRead) /
-    1_000_000
-  );
+  return estimateCostUsd({
+    model: r.model,
+    input: r.input_tokens,
+    output: r.output_tokens,
+    cache_create: r.cache_creation_input_tokens,
+    cache_read: r.cache_read_input_tokens,
+  });
 }
 
 type SortKey = 'count' | 'kind' | 'last_seen';
@@ -180,7 +173,7 @@ export function StatsModal() {
             </thead>
             <tbody>
               {titlerRows.map((r) => {
-                const cost = estimateCostUsd(r);
+                const cost = titlerCostUsd(r);
                 return (
                   <tr key={`${r.model}/${r.source}`}>
                     <td>{r.model}</td>

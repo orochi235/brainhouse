@@ -17,6 +17,7 @@
 
 import type { PanelDto } from '@server/session.ts';
 import type { PanelState } from '../useDeltaStream.ts';
+import { inputEquivalentTokens } from './tokenCost.ts';
 import { deriveWorktree } from './worktree.ts';
 
 export interface ProjectWidget {
@@ -139,15 +140,6 @@ function projectKeyForPanel(panel: {
   return { repo: seg, key: seg };
 }
 
-/**
- * Input-equivalent total, matching the per-panel chip weighting in
- * `tokenCost.ts`: input ×1, cache_create ×1.25, cache_read ×0.1,
- * output ×5. Coarse but consistent with what the UI shows elsewhere.
- */
-function inputEquivalent(t: PanelState['tokens']): number {
-  return t.input * 1 + t.cache_create * 1.25 + t.cache_read * 0.1 + t.output * 5;
-}
-
 function filesTouched(events: PanelState['events']): Set<string> {
   const paths = new Set<string>();
   for (const e of events) {
@@ -239,7 +231,7 @@ export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRol
       if (p.theme) acc.theme = p.theme;
       if (p.account_label) acc.account_label = p.account_label;
     }
-    acc.totalTokens += inputEquivalent(p.tokens);
+    acc.totalTokens += inputEquivalentTokens(p.tokens);
     for (const f of filesTouched(p.events)) acc.files.add(f);
     if (p.kind === 'parent') {
       acc.sessionCount += 1;
@@ -251,7 +243,7 @@ export function buildProjectRollups(panels: Map<string, PanelState>): ProjectRol
         started_at: p.started_at,
         awaiting_input: p.awaiting_input,
         ended: p.ended,
-        tokens: inputEquivalent(p.tokens),
+        tokens: inputEquivalentTokens(p.tokens),
       });
     }
   }
