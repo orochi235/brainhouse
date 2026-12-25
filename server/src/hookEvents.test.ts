@@ -145,6 +145,25 @@ describe('HookEventWatcher', () => {
     expect(received.map((e) => e.kind)).toEqual(['notification', 'subagent_stop']);
   });
 
+  test('lines appended while a drain is under way arrive once each, in order', async () => {
+    const file = path.join(dir, 'burst.jsonl');
+    const line = (ts: number) =>
+      `${JSON.stringify({ kind: 'notification', session_id: 'burst', ts })}\n`;
+    await watcher.stop();
+    // A slow handler keeps the first drain open across every later append.
+    watcher = new HookEventWatcher(dir, async (e) => {
+      received.push(e);
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    await watcher.start();
+    for (let ts = 1; ts <= 5; ts++) {
+      await appendFile(file, line(ts));
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    await new Promise((r) => setTimeout(r, 700));
+    expect(received.map((e) => e.ts)).toEqual([1, 2, 3, 4, 5]);
+  });
+
   test('silently skips malformed lines', async () => {
     await watcher.start();
     await new Promise((r) => setTimeout(r, 50));

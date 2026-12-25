@@ -98,6 +98,9 @@ export class HookEventWatcher {
   /** Per-file byte offset of the next unread byte. Survives `change` events
    * so partial-line writes resume cleanly on the next change. */
   private readonly offsets = new Map<string, number>();
+  /** Per-file tail of queued drains. A drain advances the offset only once it
+   * has read to the end, so two at once would deliver the same lines twice. */
+  private readonly draining = new Map<string, Promise<void>>();
 
   constructor(dir: string, onEvent: HookEventHandler) {
     this.dir = dir;
@@ -144,9 +147,23 @@ export class HookEventWatcher {
     this.offsets.clear();
   }
 
+  /** Deliver a file's unread lines, after any drain of it already under way.
+   * Called on both `add` and `change`. */
+  private drain(file: string): Promise<void> {
+    const turn = (this.draining.get(file) ?? Promise.resolve())
+      .then(() => this.readNew(file))
+      // The file went away mid-read; whatever is left waits for its next event.
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.draining.get(file) === turn) this.draining.delete(file);
+      });
+    this.draining.set(file, turn);
+    return turn;
+  }
+
   /** Read from the last-known offset to EOF, parse each complete line, and
-   * advance the offset. Called on both `add` and `change`. */
-  private async drain(file: string): Promise<void> {
+   * advance the offset. */
+  private async readNew(file: string): Promise<void> {
     let size: number;
     try {
       const s = await stat(file);
