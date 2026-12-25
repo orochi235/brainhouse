@@ -215,6 +215,76 @@ describe('Reconciler', () => {
 });
 
 describe('rss', () => {
+  describe('a session whose process is gone', () => {
+    const REGISTERED_AT = 1_000_000;
+    const registered = (r: Reconciler) =>
+      r.registerSession('s1', { pid: 50, cwd: '/p', registeredAt: REGISTERED_AT });
+    const shell = baseProc({ pid: 9, command: 'zsh' });
+    const ns = (s: number) => s * 1_000_000_000;
+
+    it('is reported once, after two samples without it', () => {
+      const r = new Reconciler();
+      registered(r);
+      expect(r.tick([shell, baseProc({ pid: 50, command: 'claude' })], REGISTERED_AT).gone).toEqual([]);
+      expect(r.tick([shell], REGISTERED_AT + 1).gone).toEqual([]);
+      expect(r.tick([shell], REGISTERED_AT + 2).gone).toEqual(['s1']);
+      expect(r.tick([shell], REGISTERED_AT + 3).gone).toEqual([]);
+    });
+
+    it('starts the count again when it reappears or registers anew', () => {
+      const r = new Reconciler();
+      registered(r);
+      r.tick([shell], REGISTERED_AT);
+      r.tick([shell, baseProc({ pid: 50, command: 'claude' })], REGISTERED_AT + 1);
+      expect(r.tick([shell], REGISTERED_AT + 2).gone).toEqual([]);
+      registered(r);
+      expect(r.tick([shell], REGISTERED_AT + 3).gone).toEqual([]);
+    });
+
+    it('is not inferred from an empty ps sample', () => {
+      const r = new Reconciler();
+      registered(r);
+      for (let i = 0; i < 5; i++) expect(r.tick([], REGISTERED_AT + i).gone).toEqual([]);
+    });
+
+    it('is seen through a later process that got its pid', () => {
+      const r = new Reconciler();
+      registered(r);
+      const sample = [
+        shell,
+        baseProc({ pid: 50, start_ts: ns(REGISTERED_AT + 5_000), command: 'node server.js' }),
+        baseProc({ pid: 51, ppid: 50, start_ts: ns(REGISTERED_AT + 5_000), command: 'node worker.js' }),
+      ];
+      const { upserts } = r.tick(sample, REGISTERED_AT + 9_000);
+      expect(upserts.filter((u) => u.session_id)).toEqual([]);
+      expect(r.tick(sample, REGISTERED_AT + 9_001).gone).toEqual(['s1']);
+    });
+
+    it('is not inferred from a claude process whose start time reads late', () => {
+      const r = new Reconciler();
+      registered(r);
+      const sample = [
+        baseProc({ pid: 50, start_ts: ns(REGISTERED_AT + 5 * 3_600), command: 'claude --continue' }),
+      ];
+      for (let i = 0; i < 3; i++) {
+        const { upserts, gone } = r.tick(sample, REGISTERED_AT + 6 * 3_600 + i);
+        expect(gone).toEqual([]);
+        expect(upserts[0]?.session_id).toBe('s1');
+      }
+    });
+
+    it('still claims a process it left behind', () => {
+      const r = new Reconciler();
+      registered(r);
+      const vite = baseProc({ pid: 100, ppid: 50, command: 'node vite' });
+      r.tick([baseProc({ pid: 50, command: 'claude' }), vite], REGISTERED_AT);
+      const orphan = { ...vite, ppid: 1 };
+      r.tick([shell, orphan], REGISTERED_AT + 1);
+      const { upserts } = r.tick([shell, orphan], REGISTERED_AT + 2);
+      expect(upserts.find((u) => u.pid === 100)?.session_id).toBe('s1');
+    });
+  });
+
   it('stamps rss_kb on a new row and refreshes it on the next tick', () => {
     const rec = new Reconciler();
     const ps = (rss: number) => [baseProc({ pid: 4242, ppid: 1, start_ts: 0, rss_kb: rss, command: 'claude' })];

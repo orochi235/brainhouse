@@ -79,13 +79,19 @@ export interface ProcessRow {
 // identity the Project chip keys on instead of `cwd` — so a session running from
 // a subdir tags the same repo as the project widget, and adding a deeper
 // same-repo session can't shift an existing row's chip color.
-interface SessionInfo { pid: number; cwd: string; repoRoot?: string | null; accountLabel?: string | null; itermSessionId?: string | null; }
+// `registeredAt` is when the hook reported `pid` (epoch seconds); a process that
+// started after it is a different one that got the same pid.
+interface SessionInfo { pid: number; cwd: string; repoRoot?: string | null; accountLabel?: string | null; itermSessionId?: string | null; registeredAt?: number; }
 interface BashIntent { command: string; run_in_background: boolean; cwd: string; ts: number; }
 
 const SIGNAL_MIN_UPTIME_S = 3;
 const INTENT_TTL_S = 30;
 const INTENT_BUFFER_SIZE = 50;
 const INTENT_MATCH_WINDOW_S = 2;
+/** Consecutive samples a process must be missing from before it counts as gone. */
+const MISSED_TICKS_TO_LOSE = 2;
+/** Slack between `ps` start times (whole seconds) and hook timestamps. */
+const PID_REUSE_SLACK_S = 60;
 
 const HOME = homedir();
 
@@ -104,8 +110,19 @@ export function qualifiesForBroadcast(row: ProcessRow): boolean {
   return row.run_in_background || row.uptime_s >= SIGNAL_MIN_UPTIME_S || row.ports.length > 0;
 }
 
+/** Whether `p` is still the process the session registered, not a stranger that
+ * was handed its pid. The runtime check spares a real `claude` whose start time
+ * reads late because the machine changed time zone since this server started. */
+function isSessionRoot(p: PsRow, info: SessionInfo): boolean {
+  if (info.registeredAt === undefined) return true;
+  if (p.start_ts / 1_000_000_000 <= info.registeredAt + PID_REUSE_SLACK_S) return true;
+  return detectRuntimeFromArgv(p.command.split(/\s+/))?.runtime === 'claude';
+}
+
 export class Reconciler {
   private sessions = new Map<string, SessionInfo>();
+  /** Consecutive ticks a registered session's own process has been absent. */
+  private sessionMissingTicks = new Map<string, number>();
   private intents = new Map<string, BashIntent[]>();
   private rows = new Map<string, ProcessRow>();
   private missingTicks = new Map<string, number>();
@@ -128,7 +145,10 @@ export class Reconciler {
   private selfFramework: string | null = null;
   private selfFrameworkVersion: string | null = null;
 
-  registerSession(sessionId: string, info: SessionInfo) { this.sessions.set(sessionId, info); }
+  registerSession(sessionId: string, info: SessionInfo) {
+    this.sessions.set(sessionId, info);
+    this.sessionMissingTicks.delete(sessionId);
+  }
 
   /** Stamp brainhouse's own pid + descendants with a synthetic label.
    * Pass `null` for label to clear. The optional framework / version
@@ -147,6 +167,7 @@ export class Reconciler {
   }
   unregisterSession(sessionId: string) {
     this.sessions.delete(sessionId);
+    this.sessionMissingTicks.delete(sessionId);
     this.intents.delete(sessionId);
     this.bashIdsBySession.delete(sessionId);
     this.transcriptPathBySession.delete(sessionId);
@@ -170,13 +191,28 @@ export class Reconciler {
     this.intents.set(sessionId, arr);
   }
 
+  /** Fold one `ps` sample in. `gone` lists the registered sessions whose own
+   * process has exited without a `session_end`; they are unregistered here. */
   tick(
     ps: PsRow[],
     nowS: number,
     cwdLookup?: (pid: number) => string | null,
-  ): { upserts: ProcessRow[]; deletes: string[] } {
+  ): { upserts: ProcessRow[]; deletes: string[]; gone: string[] } {
+    const psByPid = new Map(ps.map((p) => [p.pid, p]));
     const sessionOf = new Map<number, string>();
+    // PID → session_id for each session whose process is running.
+    const sessionRootByPid = new Map<number, string>();
+    const absent: string[] = [];
     for (const [sid, info] of this.sessions) {
+      const root = psByPid.get(info.pid);
+      if (!root || !isSessionRoot(root, info)) {
+        absent.push(sid);
+        // Its orphans still carry the pid in their ancestor chains.
+        if (!root) sessionRootByPid.set(info.pid, sid);
+        continue;
+      }
+      this.sessionMissingTicks.delete(sid);
+      sessionRootByPid.set(info.pid, sid);
       // Attribute the session's root PID itself so the Claude process
       // shows up in the panel alongside its descendants. Without this,
       // the user can't see "the process this session is running."
@@ -194,16 +230,6 @@ export class Reconciler {
         }
       }
     }
-
-    // Live ppid lookup for ancestor-chain snapshotting at row creation.
-    const ppidByPid = new Map<number, number>();
-    for (const p of ps) ppidByPid.set(p.pid, p.ppid);
-
-    // Quick lookup: PID → session_id for any registered session root.
-    // Used both by sessionOf BFS (above) and by row-creation/retroactive
-    // attribution (below).
-    const sessionRootByPid = new Map<number, string>();
-    for (const [sid, info] of this.sessions) sessionRootByPid.set(info.pid, sid);
 
     const presentIds = new Set<string>();
     const upserts: ProcessRow[] = [];
@@ -230,7 +256,7 @@ export class Reconciler {
         while (cur > 1 && !seenAnc.has(cur)) {
           ancestors.push(cur);
           seenAnc.add(cur);
-          const next = ppidByPid.get(cur);
+          const next = psByPid.get(cur)?.ppid;
           if (next === undefined) break;
           cur = next;
         }
@@ -378,7 +404,7 @@ export class Reconciler {
     for (const [id, row] of this.rows) {
       if (presentIds.has(id)) continue;
       const n = (this.missingTicks.get(id) ?? 0) + 1;
-      if (n >= 2) {
+      if (n >= MISSED_TICKS_TO_LOSE) {
         row.ended_ts = nowS;
         row.ended_reason = row.ended_reason ?? 'lost';
         if (this.broadcasted.has(id)) deletes.push(id);
@@ -395,7 +421,24 @@ export class Reconciler {
       this.intents.set(sid, arr.filter(i => nowS - i.ts < INTENT_TTL_S));
     }
 
-    return { upserts, deletes };
+    return { upserts, deletes, gone: this.dropGoneSessions(absent, ps.length > 0) };
+  }
+
+  /** Count a missed tick for each absent session and unregister those that ran
+   * out. An empty sample is a `ps` that failed, which says nothing about them. */
+  private dropGoneSessions(absent: string[], sampled: boolean): string[] {
+    if (!sampled) return [];
+    const gone: string[] = [];
+    for (const sid of absent) {
+      const n = (this.sessionMissingTicks.get(sid) ?? 0) + 1;
+      if (n >= MISSED_TICKS_TO_LOSE) {
+        this.unregisterSession(sid);
+        gone.push(sid);
+      } else {
+        this.sessionMissingTicks.set(sid, n);
+      }
+    }
+    return gone;
   }
 
   setPorts(processId: string, ports: ProcessRow['ports']) {

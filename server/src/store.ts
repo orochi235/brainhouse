@@ -100,6 +100,7 @@ export interface PanelRow {
     | 'server_close'
     | 'progress_complete'
     | 'bootstrap_stale'
+    | 'process_dead'
     | null;
   updated_at: number;
 }
@@ -148,6 +149,7 @@ export interface SessionSummaryRow {
     | 'server_close'
     | 'progress_complete'
     | 'bootstrap_stale'
+    | 'process_dead'
     | 'never';
   event_count: number;
   tool_call_count: number;

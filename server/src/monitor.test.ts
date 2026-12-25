@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptMonitor } from './monitor.js';
 import type { Event } from './parser.js';
+import { ProcessTracker } from './processes/index.js';
 import { encodeCwdToProjectDir } from './session.js';
 
 function userTextEvent(opts: {
@@ -522,6 +523,7 @@ describe('TranscriptMonitor', () => {
         liveSessionIds: () => new Set(['SIBLING']),
         handleHookRecord: () => {},
         tickOnce: async () => {},
+        on: () => {},
       } as unknown as import('./processes/index.js').ProcessTracker;
       const monitor = new TranscriptMonitor({ roots: [], hookEventsDir: null, tracker });
       // SIBLING is more recently active than OLD — the pre-guard heuristic
@@ -547,6 +549,7 @@ describe('TranscriptMonitor', () => {
         liveSessionIds: () => new Set(['SIBLING']),
         handleHookRecord: () => {},
         tickOnce: async () => {},
+        on: () => {},
       } as unknown as import('./processes/index.js').ProcessTracker;
       const monitor = new TranscriptMonitor({ roots: [], hookEventsDir: null, tracker });
       monitor.ingest({
@@ -819,6 +822,84 @@ describe('TranscriptMonitor', () => {
     expect(store.eventsForPanel('S').map((e) => e.event_uuid)).toEqual(['one']);
     await monitor.stop();
     store.close();
+  });
+
+  describe('a session whose process dies without a SessionEnd', () => {
+    const START = Date.parse('2026-05-19T12:00:00Z');
+    const iso = (offsetS: number) => new Date(START + offsetS * 1000).toISOString();
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A session with one subagent, both live; `kill` ends its `claude`. */
+    async function crashable() {
+      vi.useFakeTimers({ toFake: ['Date'], now: START });
+      let running = true;
+      const shell = { pid: 9, ppid: 1, start_ts: 0, rss_kb: 0, comm: 'zsh', command: 'zsh' };
+      const claude = { ...shell, pid: 50, ppid: 9, comm: 'claude', command: 'claude' };
+      const tracker = new ProcessTracker({
+        listProcesses: async () => (running ? [shell, claude] : [shell]),
+        listListeningPorts: async () => [],
+        listCwds: async () => new Map(),
+      });
+      const monitor = new TranscriptMonitor({ roots: [], hookEventsDir: null, tracker });
+      const register = () =>
+        monitor.applyHookEvent({
+          session_id: 'S',
+          kind: 'session_pid',
+          pid: 50,
+          cwd: '/x',
+          ts: Date.now() / 1000,
+        });
+      register();
+      monitor.ingest(userTextEvent({ uuid: 'p1', ts: iso(0) }));
+      monitor.ingest(userTextEvent({ uuid: 'a1', agent_id: 'sub', ts: iso(0) }));
+      await tracker.tickOnce();
+      return {
+        monitor,
+        kill: async () => {
+          running = false;
+          vi.setSystemTime(START + 10_000);
+          await tracker.tickOnce();
+          await tracker.tickOnce();
+        },
+      };
+    }
+
+    it('ends the panel and its subagents, off the grid', async () => {
+      const { monitor, kill } = await crashable();
+      expect(monitor.store.panel('S')).toMatchObject({ ended: false, status: 'live' });
+      await kill();
+      for (const id of ['S', 'sub']) {
+        expect(monitor.store.panel(id)).toMatchObject({
+          ended: true,
+          ended_provenance: 'process_dead',
+          status: 'done',
+        });
+      }
+    });
+
+    it('leaves a docked panel docked', async () => {
+      const { monitor, kill } = await crashable();
+      monitor.store.forceStatus('S', 'mini');
+      await kill();
+      expect(monitor.store.panel('S')).toMatchObject({ ended: true, status: 'mini' });
+    });
+
+    it('stays ended when its last lines are read late, and comes back when resumed', async () => {
+      const { monitor, kill } = await crashable();
+      await kill();
+      monitor.ingest(userTextEvent({ uuid: 'p2', ts: iso(5) }));
+      expect(monitor.store.panel('S')?.ended).toBe(true);
+      vi.setSystemTime(START + 60_000);
+      monitor.ingest(userTextEvent({ uuid: 'p3', ts: iso(60) }));
+      expect(monitor.store.panel('S')).toMatchObject({
+        ended: false,
+        ended_provenance: null,
+        status: 'live',
+      });
+    });
   });
 
   describe('restorePanel', () => {

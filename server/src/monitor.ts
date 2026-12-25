@@ -175,6 +175,7 @@ export class TranscriptMonitor {
     this.eventsIndexRetentionDays = opts.eventsIndexRetentionDays ?? DEFAULT_EVENTS_RETENTION_DAYS;
     this.autoMinimizeOnClear = opts.autoMinimizeOnClear ?? true;
     this.tracker = opts.tracker ?? null;
+    this.tracker?.on('session_gone', (sid: string) => this.endDeadSession(sid));
     const isAutoTitleEnabled = opts.isAutoTitleEnabled ?? (() => true);
     const cliFallback = opts.titlerCliFallback;
     this.titler = new Titler({
@@ -446,6 +447,21 @@ export class TranscriptMonitor {
         this.broadcast(d);
       }
       if (this.autoMinimizeOnClear) this.scheduleSupersedeMini(sub.id);
+    }
+  }
+
+  /** End a session whose `claude` process is gone though no SessionEnd hook
+   * fired: a crash, a kill, a reboot. */
+  private endDeadSession(sessionId: string): void {
+    const ids = [sessionId, ...this.store.unendedSubagentsOf(sessionId).map((p) => p.id)];
+    for (const id of ids) {
+      // Only a live panel moves. At boot this also reports sessions that died
+      // days ago, and pulling their docked panels back to `done` would put
+      // them in the grid.
+      if (this.store.panel(id)?.status === 'live') {
+        for (const d of this.store.forceStatus(id, 'done')) this.broadcast(d);
+      }
+      for (const d of this.store.markEnded(id, 'process_dead')) this.broadcast(d);
     }
   }
 

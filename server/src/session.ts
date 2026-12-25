@@ -175,7 +175,11 @@ export interface Panel {
     | 'server_close'
     | 'progress_complete'
     | 'bootstrap_stale'
+    | 'process_dead'
     | null;
+  /** When `process_dead` was noticed. Not persisted: after a restart,
+   * `last_event_at` stands in for it. */
+  process_dead_at: number | null;
   /** Running token counters, accumulated from `resource_usage` events.
    * `model` is the last model_id seen on a usage record (sessions can
    * span model changes but the most recent dominates display). */
@@ -469,22 +473,28 @@ export class SessionStore {
     if (event.kind !== 'meta') {
       panel.last_event_at = Math.max(panel.last_event_at, ts);
     }
-    // Self-heal a wrong supersede guess. Unlike every other provenance,
-    // hook_session_start_supersede is a heuristic — and a truly-cleared
-    // session never writes its transcript again, so strictly-newer real
-    // activity on this file disproves the guess. Meta records and command
+    // Self-heal an end nobody announced. hook_session_start_supersede is a
+    // heuristic — a truly-cleared session never writes its transcript again,
+    // so strictly-newer real activity on this file disproves the guess — and
+    // a session whose process died can be resumed. Meta records and command
     // artifacts stay excluded (terminal-close death rattle); replayed
-    // history is never strictly newer than the hydrated last_event_at.
+    // history is never strictly newer than the hydrated last_event_at. A dead
+    // process's last lines can be read after its death was noticed, so there
+    // the event has to postdate that.
+    const healable =
+      panel.ended_provenance === 'hook_session_start_supersede' ||
+      panel.ended_provenance === 'process_dead';
     if (
       panel.ended &&
-      panel.ended_provenance === 'hook_session_start_supersede' &&
+      healable &&
       event.kind !== 'meta' &&
       !hasTag(event, 'meta') &&
       !isCommandArtifact(event) &&
-      ts > lastEventBefore
+      ts > (panel.process_dead_at ?? lastEventBefore)
     ) {
       panel.ended = false;
       panel.ended_provenance = null;
+      panel.process_dead_at = null;
       deltas.push({ op: 'panel_upsert', panel: this.toDto(panel) });
     }
     // Clear awaiting-input on any new activity (it's a transient blocker
@@ -1100,6 +1110,7 @@ export class SessionStore {
       awaiting_input: false,
       ended: false,
       ended_provenance: null,
+      process_dead_at: null,
       manually_renamed: false,
       ai_title: null,
       tokens: { input: 0, output: 0, cache_create: 0, cache_read: 0, model: null },
@@ -1554,6 +1565,7 @@ export class SessionStore {
     if (!panel || panel.ended) return [];
     panel.ended = true;
     panel.ended_provenance = provenance;
+    panel.process_dead_at = provenance === 'process_dead' ? this.clock() : null;
     this.persistPanel(panel);
     this.materializeSummary(panel, provenance);
     return [{ op: 'panel_upsert', panel: this.toDto(panel) }];
@@ -1753,6 +1765,7 @@ function panelRowToPanel(r: PanelRow): Panel {
     awaiting_input: r.awaiting_input,
     ended: r.ended,
     ended_provenance: r.ended_provenance,
+    process_dead_at: null,
     manually_renamed: r.manually_renamed,
     ai_title: r.ai_title,
     // Tokens aren't persisted to the panels table yet (would require a

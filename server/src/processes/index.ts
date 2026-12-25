@@ -99,6 +99,7 @@ export class ProcessTracker extends EventEmitter {
         repoRoot: findRepoRoot(cwd),
         accountLabel: typeof rec.account_label === 'string' ? rec.account_label : null,
         itermSessionId: typeof rec.iterm_session_id === 'string' ? rec.iterm_session_id : null,
+        registeredAt: typeof rec.ts === 'number' ? rec.ts : undefined,
       });
     } else if (rec.kind === 'bash_intent') {
       this.rec.recordBashIntent(rec.session_id, {
@@ -133,11 +134,12 @@ export class ProcessTracker extends EventEmitter {
     try {
       const [ps, cwds] = await Promise.all([this.listProcesses(), this.listCwds()]);
       const cwdLookup = (pid: number) => cwds.get(pid) ?? null;
-      const { upserts, deletes } = this.rec.tick(ps, this.now(), cwdLookup);
+      const { upserts, deletes, gone } = this.rec.tick(ps, this.now(), cwdLookup);
       this.liveIds = null;
       await stampProjectThemes(upserts);
       for (const r of upserts) this.emit('upsert', r);
       for (const id of deletes) this.emit('delete', id);
+      for (const sid of gone) this.emit('session_gone', sid);
     } catch (e) {
       // A transient spawn race (EBADF/EMFILE/…) that reaches here already
       // exhausted its retries and logged one rich warning in spawnQueue.ts.

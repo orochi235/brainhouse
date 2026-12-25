@@ -514,8 +514,18 @@ UI/server is meant to uphold. New entries go at the bottom.
   subagents are demoted and marked ended with the same provenance.
   `source ∈ {startup, resume}` never supersedes.
 
-- A supersede is the only *heuristic* end, so it is the only one that
-  self-heals: a truly-cleared session never writes its transcript again,
+- A session whose `claude` process exits without a `session_end` (a crash, a
+  kill, a reboot) ends with provenance `process_dead`, and its unended
+  subagents with it, once two consecutive `ps` samples lack the pid its
+  `session_pid` record named. An empty sample counts as a failed `ps`, not
+  as a death. A process that started after the record is a different one that
+  got the same pid: it counts as absent, and neither it nor its children are
+  attributed to the session. A live panel moves to `done`; a docked one stays
+  docked. Resuming the session clears the end: a real event with a `ts`
+  after the death was noticed un-ends the panel, while last lines that are
+  merely read late do not.
+
+- A supersede is the only *heuristic* end, so it self-heals too: a truly-cleared session never writes its transcript again,
   so a real event (not meta, not a slash-command artifact) with `ts`
   strictly newer than the panel's `last_event_at` arriving on a panel
   ended with `hook_session_start_supersede` clears `ended` and its
@@ -616,9 +626,9 @@ UI/server is meant to uphold. New entries go at the bottom.
   branch via `hasLiveSubagents()`.
 
 - A panel is **only reap-eligible once it has actually ended** (`panel.ended`
-  is true — set by Stop / SubagentStop / SessionEnd hooks, or by a
-  follow-up `/clear` that supersedes the prior session). A still-alive
-  session that simply went quiet ages through `live → done → mini` on the
+  is true — set by Stop / SubagentStop / SessionEnd hooks, by a
+  follow-up `/clear` that supersedes the prior session, or by the session's
+  process dying). A still-alive session that simply went quiet ages through `live → done → mini` on the
   clock but stays in the tray indefinitely so the user can always see
   recent sessions regardless of how long ago they last did anything. The
   full slot-allocation rules (which decide grid vs tray placement on top

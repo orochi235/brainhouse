@@ -167,12 +167,6 @@ Open follow-ups:
 - **Cold-project rule**: optionally only show widget when the
   project has had no activity in N days. Today it's always-on.
 
-## Slot allocator: process-dead detection
-
-A crashed session whose Stop hook never fired keeps `ended=false` and so
-never reaps. Acceptable for now (it just sits in the tray); future: a
-periodic `kill -0 <pid>` sweep flipping `ended='process_dead'`.
-
 ## Coalesce file ops — richer diff rendering
 Basic coalescing already lands (`coalesceFileOps()` in `pipeline.ts`
 groups Read/Edit/Write/MultiEdit runs on the same path into a
