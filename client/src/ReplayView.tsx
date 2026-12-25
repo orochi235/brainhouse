@@ -2,7 +2,8 @@
  * Read-only replay view for a single JSONL transcript. Renders one
  * PanelCard with `readOnly` set so the trash + dev affordances are
  * suppressed; everything else (lightbox, scroll memory, popovers)
- * works normally because PanelCard is unchanged.
+ * works normally because PanelCard is unchanged. A scrubber cuts the
+ * transcript short, to show what the pipeline makes of its first N events.
  *
  * Entered via `?replay=<abs path>` (server reads the file, allowlist
  * gated) or via global file-drop (client reads contents, ships them
@@ -11,9 +12,12 @@
 
 import type { Event } from '@server/parser.ts';
 import type { PanelDto } from '@server/session.ts';
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { PanelCard } from './components/PanelCard.tsx';
+import { ReplayScrubber } from './components/ReplayScrubber.tsx';
+import { FixedClock } from './lib/clock.ts';
 import { LightboxProvider } from './lib/lightbox.tsx';
+import { panelAtCut, parseCut } from './lib/replayCut.ts';
 import { trpc } from './trpc.ts';
 import type { PanelState } from './useDeltaStream.ts';
 
@@ -48,6 +52,7 @@ export function ReplayView({ source }: { source: Source }) {
 
   useEffect(() => {
     let cancelled = false;
+    setState({ kind: 'loading' });
     const promise =
       source.kind === 'path'
         ? trpc.debug.replayJsonl.query({ path: source.path })
@@ -97,8 +102,39 @@ export function ReplayView({ source }: { source: Source }) {
     );
   }
 
-  const panel: PanelState = { ...state.payload.panel, events: state.payload.events };
-  const parseErrors = state.payload.parseErrors;
+  return <LoadedReplay source={source} payload={state.payload} />;
+}
+
+/** How long the cut has to rest before it goes in the address. Browsers limit
+ * how often a page may change it. */
+const SAVE_CUT_DELAY_MS = 300;
+
+function LoadedReplay({ source, payload }: { source: Source; payload: LoadedPayload }) {
+  const { events, parseErrors } = payload;
+  // Only a path names the same transcript after a reload.
+  const savesCut = source.kind === 'path';
+  const [cut, setCut] = useState(() =>
+    savesCut
+      ? parseCut(new URLSearchParams(window.location.search).get('at'), events.length)
+      : events.length,
+  );
+  useEffect(() => {
+    if (!savesCut) return;
+    const timer = setTimeout(() => {
+      const url = new URL(window.location.href);
+      const at = cut === events.length ? null : String(cut);
+      if (url.searchParams.get('at') === at) return;
+      if (at === null) url.searchParams.delete('at');
+      else url.searchParams.set('at', at);
+      window.history.replaceState(null, '', url);
+    }, SAVE_CUT_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [cut, events.length, savesCut]);
+
+  // The slider keeps up with a drag; the panel follows when it can.
+  const shownCut = useDeferredValue(cut);
+  const full = useMemo<PanelState>(() => ({ ...payload.panel, events }), [payload.panel, events]);
+  const { panel, now } = useMemo(() => panelAtCut(full, shownCut), [full, shownCut]);
 
   return (
     <LightboxProvider>
@@ -107,13 +143,17 @@ export function ReplayView({ source }: { source: Source }) {
           label={sourceLabel(source)}
           counts={
             <>
-              {state.payload.events.length} events
+              {cut < events.length && `${cut} of `}
+              {events.length} events · {new Date(now * 1000).toLocaleString()}
               {parseErrors.length > 0 && ` · ${parseErrors.length} parse errors`}
             </>
           }
         />
+        <ReplayScrubber events={events} cut={cut} onCut={setCut} />
         <div className="replay-grid">
-          <PanelCard panel={panel} readOnly />
+          <FixedClock value={now}>
+            <PanelCard panel={panel} readOnly />
+          </FixedClock>
         </div>
         {parseErrors.length > 0 && (
           <details className="replay-parse-errors">

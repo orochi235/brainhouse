@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 
 /**
  * A single app-wide 1Hz clock.
@@ -44,8 +44,16 @@ function getSnapshot(): number {
   return nowSeconds;
 }
 
+const neverChanges = () => () => {};
+
+/** Stops the clock for everything below it at a time in epoch seconds, so a
+ * replay reads as of the moment it shows. */
+export const FixedClock = createContext<number | null>(null);
+
 /** Wall-clock seconds (float), updated once per second from a single shared
  * timer. The calling component re-renders each tick; its parent does not. */
 export function useClock(): number {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const fixed = useContext(FixedClock);
+  const snapshot = fixed === null ? getSnapshot : () => fixed;
+  return useSyncExternalStore(fixed === null ? subscribe : neverChanges, snapshot, snapshot);
 }

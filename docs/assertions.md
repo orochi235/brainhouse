@@ -973,3 +973,10 @@ UI/server is meant to uphold. New entries go at the bottom.
 - **A panel revived during its fade-out stays.** Each removal carries a token,
   and the delayed delete only fires if the panel still holds that token; an
   upsert or snapshot in between clears it.
+- **A replay can be cut at any event.** The slider above the replayed panel
+  (and `←`/`→`, with Shift from prompt to prompt, and `Home`/`End`, unless a
+  text field or a lightbox has the keys) picks how many events the panel gets,
+  all of them at first. Its elapsed times read as of the last event shown,
+  never the wall clock, and short of the end the session shows as still live.
+  `?at=<n>` keeps the cut across a reload of a `?replay=` path. A dropped file
+  has no address to come back to.
