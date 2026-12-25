@@ -7,6 +7,7 @@ import {
   shortenPath,
   stringifyToolValue,
   summarizeTool,
+  toolTooltip,
 } from './tools.ts';
 
 describe('parseMcpToolName', () => {
@@ -257,6 +258,31 @@ describe('summarizeTool', () => {
       { tool_use_id: 't', content: 'boom', is_error: true },
     );
     expect(out).toBe('npm test  · error');
+  });
+
+  it("Bash prefers the model's own description of the call", () => {
+    const input = { command: 'cd repo && npm test', description: ' Run the tests ' };
+    expect(summarizeTool({ name: 'Bash', input }, null)).toBe('Run the tests');
+    const failed = { tool_use_id: 't', content: 'boom', is_error: true };
+    expect(summarizeTool({ name: 'Bash', input }, failed)).toBe('Run the tests  · error');
+    expect(toolTooltip({ name: 'Bash', input }, failed)).toBe('Run the tests  · error\nnpm test');
+  });
+
+  it.each([['   '], [undefined], [7]])('Bash falls back to the command for description %j', (d) => {
+    const use = { name: 'Bash', input: { command: 'npm test', description: d } };
+    expect(summarizeTool(use, null)).toBe('npm test');
+    expect(toolTooltip(use, null)).toBe('npm test');
+  });
+
+  it("another tool's description input stays data", () => {
+    const use = { name: 'TaskCreate', input: { subject: 'Ship it', description: 'Long text' } };
+    expect(summarizeTool(use, null)).toBe('TaskCreate: Ship it');
+    expect(toolTooltip(use, null)).toBe('TaskCreate: Ship it');
+  });
+
+  it.each(['Task', 'Agent'])('%s shows the subagent type and what it was asked', (name) => {
+    const input = { description: 'Find callers', prompt: 'p', subagent_type: 'Explore' };
+    expect(summarizeTool({ name, input }, null)).toBe(`${name}: Explore — Find callers`);
   });
 
   it('Read includes shortened path', () => {

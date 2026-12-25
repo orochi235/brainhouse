@@ -737,6 +737,11 @@ UI/server is meant to uphold. New entries go at the bottom.
   rather than relying on a TTL or a never-called `clear()`. Server-side,
   the `is_http` probe cache is the analogue: `retainOnly()` drops entries
   for ports no longer listening after each (non-null) lsof sweep.
+- **A Bash tool capsule shows the model's own description of the call,** and
+  its salient command (next rule) on hover, since the two can disagree. A call
+  without a description shows the command. No other tool's `description` input
+  is read as a label except a subagent's, where it follows the agent type: it
+  is usually data, like an issue's text.
 - **Bash tool capsules show the *salient* command, not the raw line.**
   `salientBashCommand()` (`lib/tools.ts`) drops pure-setup segments
   (`cd`/`pushd`/`popd`), variable-declaration segments (`export FOO=bar`,

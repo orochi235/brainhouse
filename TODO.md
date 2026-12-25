@@ -451,32 +451,6 @@ Sketch:
   serializing alongside panel state to disk would let us draw charts
   for retired sessions too.
 
-## Use the tool-use `description` field for capsule summaries
-
-Most tool_use messages carry a `description` field with a short
-plain-English summary the model wrote alongside the call (e.g. Bash
-descriptions like "List files in current directory", Edit's "Rename
-foo → bar"). Today our tool capsules render the tool name + a
-truncated `input` blob; the model-authored description is right there
-and is almost always a better at-a-glance label.
-
-Wins:
-- Cheaper-to-scan transcripts — readers don't have to parse a JSON
-  input to figure out what a tool call did.
-- Free i18n / phrasing — the model already adapts the description to
-  the actual call.
-- Especially useful for Bash (where `command` is opaque) and Agent
-  (where the description is *the* point of the call).
-
-Implementation sketch:
-- Parser already preserves the raw tool_use payload; surface
-  `description` on the view-item.
-- Capsule renderer: when `description` is present, show it as the
-  primary label and demote the raw input to the expand-on-click body.
-  Fall back to current behavior when absent.
-- Decide what to do when `description` and `input` disagree (rare but
-  possible) — probably show both, with `description` on top.
-
 ## Project hue: take hue from .hued, clamp ranges everywhere
 
 Currently the processes panel uses `badgeColor()` in `lib/worktree.ts`

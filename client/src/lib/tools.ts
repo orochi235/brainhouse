@@ -88,6 +88,7 @@ export const TOOL_ICONS: Record<string, string> = {
   WebFetch: '🌐',
   WebSearch: '🔎',
   Task: '◈',
+  Agent: '◈',
   TaskCreate: '✓',
   TaskUpdate: '✓',
 };
@@ -394,6 +395,26 @@ export function shortenPath(p: unknown): string {
   return `.../${parts.slice(-2).join('/')}`;
 }
 
+/** What the model said a Bash call does, or '' when it didn't. Only Bash: for
+ * most tools a `description` input is data (an event's or an issue's text). */
+function bashDescription(use: { name?: string; input?: unknown }): string {
+  if (use.name !== 'Bash') return '';
+  const { description } = (use.input ?? {}) as ToolUseInput;
+  return typeof description === 'string' ? description.trim() : '';
+}
+
+/** Hover text for a tool's label. Under a Bash call's description it gives the
+ * command itself, since the two can disagree. */
+export function toolTooltip(
+  use: { name?: string; input?: unknown },
+  result: ToolResultPayload | null,
+): string {
+  const label = summarizeTool(use, result);
+  if (!bashDescription(use)) return label;
+  const command = salientBashCommand(((use.input ?? {}) as ToolUseInput).command ?? '');
+  return command ? `${label}\n${command}` : label;
+}
+
 export function summarizeTool(
   use: { name?: string; input?: unknown },
   result: ToolResultPayload | null,
@@ -407,7 +428,7 @@ export function summarizeTool(
   // every capsule getting cut at a fixed char count regardless of
   // available space.
   if (name === 'Bash') {
-    label = salientBashCommand(input.command ?? '') || 'bash';
+    label = bashDescription(use) || salientBashCommand(input.command ?? '') || 'bash';
   } else if (name === 'Read' || name === 'Edit' || name === 'Write') {
     label = `${name} ${shortenPath(input.file_path)}`;
   } else if (name === 'Grep') {
@@ -417,10 +438,10 @@ export function summarizeTool(
     label = `Glob ${input.pattern ?? ''}`;
   } else if (name === 'WebFetch' || name === 'WebSearch') {
     label = `${name}: ${input.url ?? input.query ?? ''}`;
-  } else if (name === 'Task') {
+  } else if (name === 'Task' || name === 'Agent') {
     const t = input.subagent_type ?? 'agent';
     const d = input.description ?? '';
-    label = `Task: ${t}${d ? ` — ${d}` : ''}`;
+    label = `${name}: ${t}${d ? ` — ${d}` : ''}`;
   } else {
     const mcp = parseMcpToolName(name);
     const head = mcp ? `${mcp.server} · ${mcp.tool}` : name;

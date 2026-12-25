@@ -12,6 +12,7 @@ import {
   splitResultImages,
   stringifyToolValue,
   summarizeTool,
+  toolTooltip,
 } from '../lib/tools.ts';
 import { CapsuleRow } from './CapsuleRow.tsx';
 import { InlineImage } from './InlineImage.tsx';
@@ -58,7 +59,7 @@ export function ToolCapsule({ item, startedAt }: { item: ToolItem; startedAt?: n
         <span className="tool-icon">
           {icon.kind === 'svg' ? <SvgGlyph svg={icon.svg} className="svg-glyph" /> : icon.text}
         </span>
-        <span className="tool-label" title={label}>
+        <span className="tool-label" title={toolTooltip(use, result)}>
           <LinkifyText text={label} />
         </span>
       </div>
