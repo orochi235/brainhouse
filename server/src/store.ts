@@ -433,6 +433,22 @@ export class Store {
     this.db.prepare('DELETE FROM intentions WHERE panel_id = ?').run(panelId);
   }
 
+  /** Drop the layout state of sessions untouched since the cutoff, which no
+   * longer come back on their own. Pinned and kept panels do, at any age, and
+   * a project widget (`project:<repo>`) isn't a session. Returns the number of
+   * rows removed. */
+  pruneIntentionsBefore(cutoffTs: number): number {
+    const res = this.db
+      .prepare(
+        `DELETE FROM intentions
+         WHERE updated_at < ? AND pinned = 0 AND user_kept = 0
+           AND panel_id NOT LIKE 'project:%'
+           AND panel_id NOT IN (SELECT id FROM panels WHERE last_event_at >= ?)`,
+      )
+      .run(cutoffTs, cutoffTs);
+    return Number(res.changes);
+  }
+
   // ---- panels (current model snapshot) ----
 
   getPanel(id: string): PanelRow | null {

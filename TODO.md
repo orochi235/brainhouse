@@ -8,8 +8,6 @@ Remaining smaller items, none currently painful:
   code-splitting today (1.14 MB entry chunk; mermaid already split).
 - **Render storm**: everything still mounts at once; grid could
   virtualize or stagger below-the-fold panels if panel counts grow.
-- `intentions.all` response is ~550 kB (rows for every panel ever?) —
-  worth a look at retention/pruning.
 
 ## Cold-start + lifecycle work (surfaced 2026-06-16 first prod run)
 

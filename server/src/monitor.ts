@@ -81,6 +81,8 @@ export interface MonitorOptions {
 }
 
 const DEFAULT_EVENTS_RETENTION_DAYS = 30;
+/** How long a session's layout state outlives its last activity. */
+const INTENTIONS_RETENTION_SECONDS = 30 * 86_400;
 const DAILY_PRUNE_MS = 24 * 60 * 60 * 1000;
 /** Recency window for SessionStart supersession. A `/clear` or `/compact`
  * follows immediately on the heels of real activity; if the most recent
@@ -327,12 +329,17 @@ export class TranscriptMonitor {
     }, this.themePollMs);
   }
 
-  /** Drop events_index rows older than the retention window. Runs on
-   * start() + once a day. Idempotent; no-op when persistence is off. */
+  /** Drop events_index and intentions rows older than their retention
+   * windows. Runs on start() + once a day. Idempotent; no-op when persistence
+   * is off. */
   private prune(): void {
     if (!this.persistStore) return;
-    const cutoff = Date.now() / 1000 - this.eventsIndexRetentionDays * 86_400;
-    this.persistStore.pruneEventsBefore(cutoff);
+    const now = Date.now() / 1000;
+    this.persistStore.pruneEventsBefore(now - this.eventsIndexRetentionDays * 86_400);
+    // Never shorter than the window that still surfaces a session by itself.
+    this.persistStore.pruneIntentionsBefore(
+      now - Math.max(INTENTIONS_RETENTION_SECONDS, this.discovery?.uiWindowSeconds ?? 0),
+    );
   }
 
   private startPruneLoop(): void {

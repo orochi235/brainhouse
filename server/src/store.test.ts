@@ -128,6 +128,29 @@ describe('Store', () => {
       expect(store.getIntentions('p1')).toBeNull();
     });
 
+    it('pruneIntentionsBefore drops only sessions that are not coming back', () => {
+      const old = (panel_id: string, over: Partial<IntentionsRow> = {}) =>
+        store.upsertIntentions(intentions({ panel_id, updated_at: 100, ...over }));
+      old('reaped');
+      old('aged-out', { user_mini: true });
+      store.upsertPanel(panel({ id: 'aged-out', last_event_at: 100 }));
+      old('still-active');
+      store.upsertPanel(panel({ id: 'still-active', last_event_at: 900 }));
+      old('pinned', { pinned: true });
+      old('kept', { user_kept: true });
+      old('project:/repo', { hidden_at: 100 });
+      store.upsertIntentions(intentions({ panel_id: 'recent', updated_at: 900 }));
+
+      expect(store.pruneIntentionsBefore(500)).toBe(2);
+      expect(store.allIntentions().map((r) => r.panel_id).sort()).toEqual([
+        'kept',
+        'pinned',
+        'project:/repo',
+        'recent',
+        'still-active',
+      ]);
+    });
+
     it('allIntentions returns every row', () => {
       store.upsertIntentions(intentions({ panel_id: 'p1' }));
       store.upsertIntentions(intentions({ panel_id: 'p2', pinned: true }));

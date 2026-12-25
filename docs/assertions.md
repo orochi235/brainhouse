@@ -676,9 +676,10 @@ UI/server is meant to uphold. New entries go at the bottom.
   toggle, workspace prefs, etc.).
 - **Panel-scoped layout state** — panel order, wide / pinned / broken-out
   flags, client-mini / hidden routing — persists in the server-side
-  `intentions` table, keyed by panel id, lifespan tied to the panel
-  (rows disappear when the panel is reaped). Survives reload but not
-  panel removal. Hooks: `usePanelDisposition` (panelOrder.ts) wraps the
+  `intentions` table, keyed by panel id. A row outlives its panel, since a
+  restart within the discovery window brings a reaped session back; it goes
+  30 days after the session was last active. Pinned and kept panels and
+  hidden project widgets keep theirs. Hooks: `usePanelDisposition` (panelOrder.ts) wraps the
   pinned / wide / broken-out sets; `usePanelDismissal` (hiddenPanels.ts)
   wraps the hidden / client-mini routing; `useIntentions` round-trips
   both to the server.

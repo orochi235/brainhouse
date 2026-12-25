@@ -786,6 +786,39 @@ describe('TranscriptMonitor', () => {
     store.close();
   });
 
+  it('start() prunes month-old layout state, however short the events window', async () => {
+    const { Store } = await import('./store.js');
+    const store = Store.open(':memory:');
+    const now = Date.now() / 1000;
+    for (const [panel_id, days] of [
+      ['ancient', 60],
+      ['last-week', 7],
+    ] as const) {
+      store.upsertIntentions({
+        panel_id,
+        pinned: false,
+        wide: true,
+        manual_order: null,
+        user_mini: false,
+        hidden_at: null,
+        auto_mini_at: null,
+        broken_out: false,
+        user_kept: false,
+        updated_at: now - days * 86_400,
+      });
+    }
+    const monitor = new TranscriptMonitor({
+      roots: [],
+      hookEventsDir: null,
+      store,
+      eventsIndexRetentionDays: 1,
+    });
+    await monitor.start({ watch: false });
+    await monitor.stop();
+    expect(store.allIntentions().map((r) => r.panel_id)).toEqual(['last-week']);
+    store.close();
+  });
+
   it('setEventsIndexRetentionDays takes effect immediately', async () => {
     const { Store } = await import('./store.js');
     const store = Store.open(':memory:');
