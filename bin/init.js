@@ -115,13 +115,24 @@ async function readJson(file) {
   return JSON.parse(raw);
 }
 
+/** Every script in our hooks directory that `command` runs. */
+function hookScriptsIn(command, hooksDir) {
+  return command.split(/["'\s]+/).filter((word) => word.startsWith(`${hooksDir}${path.sep}`));
+}
+
 /** True for entries we own: tagged with our marker (legacy `true` or the
- * current role string), or — from installs predating the tag — untagged but
- * still invoking a script out of our hooks directory. */
+ * current role string), or, from installs predating the tag, untagged but
+ * running a script the table names or one since deleted. The hooks directory
+ * also holds scripts a person registers for themselves, which stay. */
 export function isOurs(entry, hooksDir) {
   if (entry?.[MARKER]) return true;
   const cmds = Array.isArray(entry?.hooks) ? entry.hooks : [];
-  return cmds.some((h) => typeof h?.command === 'string' && h.command.includes(hooksDir));
+  const named = new Set(hookRegistry(hooksDir).flatMap((r) => hookScriptsIn(r.command, hooksDir)));
+  return cmds.some(
+    (h) =>
+      typeof h?.command === 'string' &&
+      hookScriptsIn(h.command, hooksDir).some((script) => named.has(script) || !existsSync(script)),
+  );
 }
 
 function stripBrainhouse(settings, hooksDir) {

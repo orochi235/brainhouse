@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { applyEnv, envRegistry, hookRegistry, isOurs, removeEnv } from './init.js';
 
@@ -86,6 +88,17 @@ describe('isOurs', () => {
   it('claims tagged entries', () => expect(isOurs(tagged, dir)).toBe(true));
   it('claims untagged entries pointing at our hooks dir', () =>
     expect(isOurs(legacyUntagged, dir)).toBe(true));
+  it('leaves alone a script of ours that the table does not name, registered by hand', () => {
+    const real = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'hooks');
+    const running = (/** @type {string} */ script) => ({
+      hooks: [{ command: `node "${path.join(real, script)}"` }],
+    });
+    for (const script of ['branch-sync.mjs', 'us-spelling.mjs', 'reap-wait-loops.mjs']) {
+      expect(isOurs(running(script), real), script).toBe(false);
+    }
+    expect(isOurs(running('session-start-procs.mjs'), real)).toBe(true);
+    expect(isOurs(running('deleted-long-ago.mjs'), real)).toBe(true);
+  });
   it('leaves hooks the user authored alone', () => expect(isOurs(foreign, dir)).toBe(false));
   it('leaves the PATH-export shell hook alone', () =>
     expect(isOurs({ matcher: 'startup', hooks: [{ command: 'echo export PATH=x' }] }, dir)).toBe(
