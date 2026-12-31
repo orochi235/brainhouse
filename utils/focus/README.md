@@ -25,7 +25,7 @@ the OS side (Hammerspoon) and writes a single file the aggregator can tail.
 3. **Session-end hook** (`claude-focus-unregister`) removes the registry
    entry and clears the active file if it pointed at this session.
 4. **Aggregator (brainhouse)** tails `~/.claude/focus/active` and highlights
-   the matching div.
+   the matching div. Not built: see "Focus tracker" in `TODO.md`.
 
 The OSC title approach is terminal-agnostic: iTerm2, Terminal.app, Ghostty,
 Alacritty, kitty all honor it, and Hammerspoon reads window titles
@@ -112,7 +112,7 @@ The terminal window/tab title should also visibly change to
 - `session_id` is the Claude Code session id, which is also what brainhouse
   receives in its own dispatcher hooks — they map 1:1.
 
-## Known limitations / follow-ups
+## Known limitations
 
 - **Prompt themes that rewrite the title.** zsh `precmd` / starship /
   oh-my-zsh themes may overwrite the OSC 2 title. Symptom: registry entry
@@ -125,10 +125,6 @@ The terminal window/tab title should also visibly change to
      rewrites. iTerm-only.
   3. PID-walk fallback: Hammerspoon → focused window's tty → match against
      `registry/*.json:tty`. Terminal-agnostic but more fragile.
-- **Brainhouse fold-in.** Right now the register/unregister scripts are
-  standalone. Brainhouse already owns a hook dispatcher
-  (`hooks/dispatcher.mjs`), with `SessionStart` and `SessionEnd` routes;
-  these could move under it, eliminating the two extra hook invocations.
 - **Multi-pane terminals (tmux).** If a single terminal window hosts
   multiple Claude sessions via tmux panes, the window title only reflects
   the active pane's title — which is fine for focus, but the title may

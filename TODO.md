@@ -1,598 +1,7 @@
 # brainhouse — project todos
 
-## Page load — residual polish (bulk fixed 2026-08-12)
-
-Remaining smaller items, none currently painful:
-
-- **Client bundle**: build warns about >500 kB chunks — no
-  code-splitting today (1.14 MB entry chunk; mermaid already split).
-- **Render storm**: everything still mounts at once; grid could
-  virtualize or stagger below-the-fold panels if panel counts grow.
-
-## Cold-start + lifecycle work (surfaced 2026-06-16 first prod run)
-
-- **[TEST CASE] Misbehaving subagent status tracking.** This session's
-  transcript (2026-06-16) is a good repro — subagent statuses tracked
-  incorrectly during/around the cold-start flood. Capture the exact
-  session-id + offending record timestamp as a fixture for the
-  liveness/status logic (relates to the process-aware liveness work,
-  f8dc933). TODO: pin the transcript path + the specific `ts`.
-
-- **A dismissed project widget has no restore UI yet** — it stays hidden
-  until its `hidden_at` row is cleared. Add a `show` affordance if that
-  proves annoying.
-
-- **Show the startup scan's progress, and hold back partial panels.** The
-  scan lists its files before it reads them, and `trpc.scanProgress` says how
-  many are done, of how many (the debug tile shows it). Still to do: tell
-  "still catching up" from "live" in the UI, like a progress bar that goes
-  away once every transcript is read, and batch a session's deltas until its
-  backlog is fully ingested, so the UI stops churning through partial state.
-
-## Memory-leak hunt — remaining items
-
-Still open:
-- Harden the `useDeltaStream` `onError → offline` path (tRPC v11
-  auto-reconnects, so defensive only).
-
-## Lazy scroll-back — follow-ups
-
-The bounded live window (`LIVE_WINDOW=1500` in `useDeltaStream.ts`) plus
-lazy `panelHistory` backfill shipped (see
-`docs/superpowers/plans/2026-06-13-event-window-lazy-backfill.md`).
-Verified live: server re-parses the on-disk JSONL and returns the
-correct older slice; the client hook fires on scroll-to-top.
-
-Known gap:
-- **TraceTab.** It lists the loaded events only. Loading older ones there
-  also needs them traced: the trace covers just what the panel's pipeline
-  pass was given, so they would all read as unmatched.
-
-## Timeline view — follow-ups
-
-Initial pass shipped: a `<Timeline>` component with kind-colored lanes,
-hover/click/brush/wheel interaction, granularity toggle between raw
-Events and pipeline ViewItems, and two hosts (a panel tool-palette
-button and a tab in OpStripLightbox). See
-`client/src/components/Timeline.tsx`.
-
-Still on the table:
-- **Inline panel mode.** A third body-class (`view-timeline` next to
-  `view-conversation`) so a single panel can render its events as the
-  timeline by default, no lightbox required.
-- **Cross-panel route.** A top-level `/timeline` page that aggregates
-  marks from every live panel, with per-panel lane grouping or a
-  filter chip strip.
-- **Playback.** A scrubber + play button that walks the chart in real
-  time at adjustable speed, useful for replaying interesting
-  transcripts.
-- **Lane filters.** Toggle which lanes are visible (currently all
-  present lanes render unconditionally).
-- **Density rendering.** At very wide ranges, marks pile up — switch to
-  a histogram bin per pixel when the visible span has >2k marks.
-- **Persist view state.** Per-panel `view`/granularity/selection in
-  intentions so reopening the lightbox returns to the last zoom.
-- **Consider d3-brush/d3-zoom** if hand-rolled interaction starts to
-  groan under edge cases (e.g. two-finger trackpad zoom on Safari).
-
-## Awaiting-input notifications — follow-ups
-
-Initial pass shipped: tab-title flash (default on), browser
-`Notification` toast (opt-in, permission prompted on flip), and a
-WebAudio chime (opt-in). All gated on the false→true `awaiting_input`
-transition; see `client/src/lib/useAwaitingNotifications.ts` and the
-prefs assertion in `docs/assertions.md`.
-
-Still on the table (no urgency):
-- **Favicon badge / dot.** Cheap visual on the tab strip, complements
-  the title flash. Needs a small canvas-favicon helper.
-- **Panel-level wake-up.** When the flag flips on, scroll the panel
-  into view and pulse it — useful even with brainhouse in the
-  foreground. Currently we only do this on toast click.
-
-## Project widgets
-
-One card per repo, from the loaded panels plus the server's totals over
-`session_summary` (`projects.rollup`). Same outer dimensions as a session
-`PanelCard`. Lives at
-`client/src/lib/projectWidgets.ts` + `components/ProjectWidgetCard.tsx`,
-rendered in the grid after session cards (`App.tsx`). Counts as
-additional cells in `useGridLayout`; **not** part of the slot allocator
-— widgets have self-contained visibility rules.
-
-Open follow-ups:
-- **Content**: activity sparkline, key files surfaced from
-  `key_files_json`, last-prompt summary surfaced from
-  `key_decisions`. All already in `session_summary`.
-- **Exclusions pref**: UI in prefs to hide specific projects.
-- **Cold-project rule**: optionally only show widget when the
-  project has had no activity in N days. Today it's always-on.
-
-## Coalesce file ops — richer diff rendering
-Basic coalescing already lands (`coalesceFileOps()` in `pipeline.ts`
-groups Read/Edit/Write/MultiEdit runs on the same path into a
-`file-change` row). LCS-based split-pane diff rendering is in
-(`DiffTable.tsx` via the `diff` package), inline `+N −M` shows on the
-file-change row (`diffStats()` in `fileSnapshot.ts`), and MultiEdit
-sub-edits within `2 × CONTEXT_LINES` of each other now merge into one
-hunk (split only when the unchanged gap is wide enough to warrant it).
-
-Open follow-ups:
-- Extend the same merging to consecutive *separate* Edit ops on the
-  same file (today each Edit still renders as its own hunk in the
-  lightbox; only the within-one-MultiEdit case is merged).
-- Per-op `+N −M` chips in the lightbox header (currently only the
-  per-file total shows; per-op gives finer-grained diff readability).
-
-## Session names: more signals
-Heuristic re-title from later substantive `user_text` events + an
-agent-emitted `session-title` meta record are wired (see assertions).
-Remaining ideas:
-- Tool-mix heuristic ("mostly Bash on Docker files → container
-  debugging") — cheap but signal/noise unclear; revisit if titles still
-  feel stale in practice.
-- Layered title display ("opened: setup → now: bug") instead of
-  replace-in-place. Cheap to try once we have stronger signals to layer.
-
-## Universal object drag
-Today drag-and-drop is piecemeal: dragging is only wired up where we've
-explicitly opted in (grid reorder, mini→grid restore, mini panel ordering).
-A done panel can't be picked up to reorder against live panels; ended
-panels can't be dragged into the trash; etc.
-
-Goal: **any session in any state can be picked up as a drag source, and
-every plausible drop target accepts it pre-validation.** The drop site
-decides at drop-time whether the move is meaningful (and renders a "no"
-cursor or just no-ops if it isn't) — but the *attempt* should always be
-expressible. This means:
-
-- Drag handle on every PanelCard regardless of nested / live / done / mini
-  / ended / pinned state.
-- Drop targets: mini dock (demote-to-tray, from the grid), trash button
-  (move to bin), each individual panel header (could mean "merge" or
-  "open relative to" — future).
-
-Open question: do we need a visual "ghost" preview at the drop target
-before commit, or is the existing native drag-image enough? Probably
-native + a `.drop-target` outline class (already used on grid slots).
-
-## Session window drag-to-resize
-Real tiling: drag edges/corners of a panel to give it more grid cells.
-Persist the resize per panel id alongside the existing `wide` set (it would
-generalize `wide` to arbitrary col/row spans). Needs grid-line snapping + a
-small handle UI, plus a way to express "this panel spans 2 cols × 3 rows"
-in the layout state.
-
-## Tiled window management
-Replace the auto-fill grid with a tiling layout: drag panels into slots, resize between rows, persist layout per project. Likely needs a dedicated layout state in `App.tsx` and a thin manager component.
-
-## Token usage: metering, counting, budgets
-Per-session usage is wired (tokens + context_size on PanelDto, capsule
-in the header, tooltip breakdown). Hook instrumentation overhead is also
-tracked separately (`hook_overhead_tokens`, via the side-channel records
-each brainhouse hook writes through `hooks/lib/overhead.mjs`). Titler
-spend is metered in its own bucket too (`titler_usage` table, rollup in
-the Stats view).
-
-Still open:
-- Rate-per-minute while live + per-project rollup over a time span ("~3M
-  tokens in ~/src/foo this week"). `session_summary.total_tokens` has each
-  session's lifetime total.
-- Per-project budget prefs that flash the panel when crossed.
-- Foreign-hook overhead estimation (option #2 from the discussion):
-  detect hook-injected text in the JSONL even when it's not from a
-  brainhouse hook. Speculative until we see overhead-from-other-hooks
-  matter in practice.
-
-## Transforms-as-diagrams
-Visualize the event → view-item pipeline as a flowchart-style diagram —
-nodes for transforms, edges for the event/view-item kinds that flow
-through them, ideally in a format we can compose smaller diagrams out of
-to explain individual scenarios.
-
-Two flavors of increasing effort, both worth doing eventually:
-
-1. Static Mermaid diagrams in `docs/`. Trivial. Reference doc.
-2. Composable diagram-of-diagrams: each transform is a reusable node;
-   build per-scenario explainers by snapping nodes together. Bigger
-   engineering (probably d3 or react-flow); pays off when we want to
-   explain a specific weird transcript.
-
-User clarification: "more in line with something like a flowchart that
-shows what comes in, what transforms it, and what goes out, and ideally
-in a format where we could compose diagrams out of many of those."
-
-## Token capsule: pricing-table maintenance
-The headline number is input-equivalent (sum × billing coefficient) and the
-tooltip carries a $ estimate, both from the per-model table in
-`server/src/tokenPricing.ts` (prices read 2026-12-25). A model that ships
-after that shows no $ until it is added. Consider a build-time pull from a
-versioned source rather than a hand-maintained table.
-
-Two gaps:
-
-- One model in the table's notes has no price there, because its price depends
-  on each request's prompt length, so it shows no $. `addUsage`
-  (`server/src/tokens.ts`) sees each request, so it could split that model's
-  totals by length once both prices are in the table.
-- Claude Code may write one record per content block of a message, each
-  repeating the message's `usage`. If so, `extractUsage` in
-  `server/src/parser.ts` counts it once per block. Check a real transcript for
-  records that share a `message.id`, and count each id once.
-
-## Onboarding flow: install hooks + edit user prompts
-We already have `brainhouse init` (in `bin/init.js`) that wires the
-hook dispatcher into `~/.claude/settings.json`. There are two outstanding
-gaps in how this lands for a new user:
-
-1. **Hook installation should be more transparent.** Right now it
-   writes a tagged hook entry; `--dry-run` exists but a normal user
-   probably won't think to use it. First-run flow should:
-   - Show *exactly* what's about to change (diff-style).
-   - Make the entries reversible by name (already done via the
-     `brainhouse: true` marker; surface this prominently).
-   - Walk through *why* each hook is installed (Stop → instant idle
-     detection, Notification → awaiting-input badge, etc.).
-
-2. **Prompt-level additions** aren't tracked at all yet. As we collect
-   conventions (the checklist convention, "did you learn anything"
-   end-of-turn prompt, the agent self-assessment hints, the negotiated
-   interruption point hints), each one is a *prompt* the user needs in
-   their CLAUDE.md or skill file. Onboarding should optionally append
-   these to the user's setup, again with a clear diff + reversibility.
-
-Cautious + transparent design notes:
-- Never modify user files without showing the diff first
-- All brainhouse-owned text in user files gets a sentinel comment
-  (`<!-- brainhouse:start -->` / `<!-- brainhouse:end -->`) so
-  uninstall is mechanical
-- Each addition is opt-in, not bundled — a user might want the hooks
-  but not the prompt-level conventions, or vice versa
-- A "what does brainhouse touch on my machine?" report at any time
-  (`brainhouse status` or in the UI) so the user can always audit
-
-## Replay debug tools — follow-ups
-
-`/?replay=<abs path>` or a dropped `.jsonl` file renders one read-only
-`PanelCard` (`client/src/ReplayView.tsx`, `server/src/replay.ts`), with a
-scrubber that cuts the transcript at any event.
-
-- **Trace beside the scrubber.** An event-by-event side panel showing which
-  transform handled the event at the cut, what items it pushed, and what
-  scratch state changed: a small extension of the per-panel Trace tab
-  (`client/src/components/TraceTab.tsx`).
-- **Play button** that auto-advances at 1× / 4× / 16× speed. Useful for
-  watching a session unfold, not decided.
-- **Subagent transcripts.** The replay only holds one JSONL. To replay a
-  parent with its subagents (so the nested-tray rendering works) we'd need to
-  load multiple files and merge events by timestamp. Deferred: single-file
-  replay already covers the transform debugging use case.
-
-## Schema / pipeline buildout
-Continue extending `preprocessEvents` to interpret newer record types as Claude Code adds them. Inventory current passthrough `meta` records (we already saw `custom-title`, `agent-name`, `subagent-meta`, `permission-mode`, `agent-color`, `pr-link`, `queue-operation`, `file-history-snapshot`, `attachment`, `last-prompt`) and decide which deserve first-class rendering.
-
----
-
-# Communication enhancements — parent agent ↔ subprocess
-
-Open-ended list of conventions/protocols that would let parents (and
-brainhouse, as the viewer) understand what a subprocess is *doing* and
-*needs* with higher fidelity than "another assistant_text bubble landed."
-
-Some of these are things Claude Code itself would need to adopt; others
-are just rendering conventions brainhouse can recognize if the agent
-follows them. Treat this list as a wishlist + design scratchpad, not
-ready-to-implement.
-
-## Checklists (already partial)
-Agents emit a ```brainhouse-checklist``` fenced block; we render it as a
-pinned progress list above the transcript. Already working but could go
-further:
-- Distinguish "intended plan" vs "ad-hoc todo" — the former is the
-  starting commitment, the latter is mid-stream additions.
-- Surface the *delta* between checklist revisions (added/removed items)
-  in the bubble itself, not just by replacing the pin.
-- Per-item time-elapsed so a stuck item is obvious.
-
-## Progress updates beyond checklists
-For long-running work that isn't naturally checklist-shaped (e.g., "I'm
-running tests, here's the rolling pass/fail count"). Today the agent
-either spams assistant_text or stays silent. Want:
-- A convention for "status only" updates that brainhouse renders as a
-  single replaceable line (not stacked bubbles).
-- Numeric progress (`{done: 23, total: 100}`) that we can show as a bar.
-- "What I'm waiting on" hints (`waiting on: external API`,
-  `waiting on: long-running build`) so the user knows the silence is
-  expected.
-
-## Agent self-assessment: expectation + urgency
-Two signals the agent often *knows* but doesn't communicate:
-
-- **Does this turn expect a reply?** Sometimes the agent finishes a
-  thought and a reply is welcome; other times it's mid-task and a reply
-  would derail it. A small `expects_reply: bool | 'optional'` hint
-  would let brainhouse de-emphasize panels that aren't blocking on
-  anyone.
-- **Is this urgent?** Catastrophic-looking results (test failure, lint
-  red, deploy stuck) and "I need a human decision right now" beats
-  vs. "background progress" should be distinguishable. An `urgency:
-  'info' | 'attention' | 'blocking'` hint would feed the
-  awaiting-input nag system.
-
-These pair with the "nag the user when a session is awaiting their
-input" TODO above — both are about brainhouse knowing *how loudly* to
-surface a panel's state.
-
-## Subprocess intent / "what am I trying to accomplish"
-Subagents have a `description` field on creation (the parent's prompt
-to them). It'd be useful to also surface what the *subagent itself*
-thinks it's doing — a self-summary it updates as the work evolves.
-Lets the parent (and brainhouse) understand drift: "the goal was X but
-the subagent is now off doing Y."
-
-## Confidence / uncertainty signals
-A way for the agent to say "I'm doing this but not confident about it
-— check my work" vs. "this is well-trodden, no need to re-verify." Maps
-naturally to a per-bubble or per-tool-call badge.
-
-## Cost projections (forward-looking, not historical)
-We have *backward-looking* token totals (the resource_usage work above).
-The forward-looking equivalent would be an agent saying "this next step
-will probably need ~50k more tokens." Lets the user kill a session
-early when it's about to spiral.
-
-## End-of-turn: "did you learn anything worth remembering?"
-At session end (or at any natural breakpoint — a checkpoint, a long
-chunk of work shipping), prompt the agent to self-report:
-*"what did you learn here that's worth carrying forward?"* — then route
-those nuggets somewhere durable. Brainhouse-shaped homes for them:
-
-- per-project memory file (e.g. `<cwd>/.claude/learnings.md`)
-- the user's global memory if it's generally applicable
-- a `session_summary.learnings` JSON field so they're queryable later
-  ("show me everything I've learned about this codebase across the
-  last 6 months")
-
-Pairs with the existing `key_decisions` field on session_summary but
-fundamentally different: decisions are about *the work*, learnings are
-about *the world* (a constraint we hit, a quirk of the codebase, a
-non-obvious convention, a teammate's preference). Agents often
-implicitly know these and never write them down; explicitly asking
-flushes them out.
-
-UI piece: at session-end (or via a manual "harvest learnings" button on
-a panel), brainhouse shows whatever the agent volunteered and lets the
-user accept/edit/discard each item before it gets written to memory.
-The accept-before-write step matters — agents will sometimes volunteer
-things that aren't actually worth remembering.
-
-## Title-bar timers / timestamps menagerie
-Today the title bar shows one timer: live → elapsed-since-last-event, done/mini
-→ `+5m`. There are several others that could be useful, and they're each
-relevant in different states:
-
-- **Last user prompt** — useful for "how long has the agent been working
-  unattended since my last input?"
-- **Time in current state** — distinct from time-since-last-event. A live
-  panel that's been busy for 20 minutes is different from one that's been
-  idle 20 minutes.
-- **Time-to-first-token** of the current turn (latency).
-- **Active think/tool time** vs **idle/waiting** — sums for the whole session.
-- **Hooks-observed end timestamp** — when SubagentStop / Stop actually
-  fired, distinct from the "last event we ingested" wall-clock.
-- **Time since pin** — for pinned panels, since they don't auto-demote.
-
-Open question: which are valuable enough to surface by default vs which
-belong in a tooltip / lightbox / hover-card. Probably one default + a
-hover reveal for the rest. Pairs with the existing two-row meta layout
-(could occupy the second row).
-
-## Description-derived classification for subagents
-`general-purpose` has no formal subtypes — every invocation just carries
-a free-form `description` string ("Branch ship-readiness audit", "Find
-callers of X", …). Different descriptions on identical
-`agentType: general-purpose` panels read like categories, but there's no
-structure to lean on for grouping / iconography / filtering today.
-
-Options, roughly ordered by ambition:
-- **Keyword chips.** Extract verbs from the description ("review",
-  "find", "audit", "fix") and surface as small tags next to the title.
-  Cheap, heuristic, no schema change.
-- **Convention via brainhouse.** Ship a recommended prefix vocabulary
-  (`review:`, `search:`, `audit:`, …) and document it. Programmers opt
-  in by writing prompts that way; brainhouse renders the prefix as a
-  real category badge. Matches the "design for programmers, expose
-  primitives" lean.
-- **Embed-and-cluster.** Embed each description and cluster across the
-  session history. Principled, overkill for current volume.
-
-Pairs with the agent-type icon work in `docs/claude-code-agents.md` —
-that handles distinguishing built-in agents from each other; this
-handles distinguishing many `general-purpose` dispatches from each other.
-
-## Negotiated interruption points
-The agent declares "ok to interrupt here" vs. "in the middle of an
-atomic operation, please wait." Lets the user (or another agent) ctrl-c
-without leaving the work in a half-done state. Pairs with the
-`ended_provenance` work and could replace some of the dance around
-SubagentStop.
-
-## Detail layers for renderable artifacts
-Generalize the "collapse noisy tool results" problem into a verbosity-level
-system. Layers (rough): `summary` (one-line chip) → `standard` (current
-panel view) → `full` (lightbox).
-
-Classification axis: per *artifact type*, not per tool. e.g. "skill load",
-"file read", "tool input", "tool result", "agent prompt", "agent final
-message" — each gets a default level and is promotable/demotable. User can
-shift the global floor or pin specific types.
-
-Lightbox already exists (op-strip dual-view), so `full` view reuses it.
-
-## Time-series stat keeping for sparkline charts
-Today we only carry running totals per panel (lifetime `tokens`,
-single-turn `context_size`). To draw mini-charts inside tooltips —
-session token usage over time, context window growth, turn duration
-trend — we need a per-panel time series.
-
-Sketch:
-- Server-side: append a sample on each `resource_usage` event
-  (timestamp + buckets + context_size). Capped ring buffer (e.g. last
-  200 samples) so memory stays bounded.
-- Delta protocol: new `panel_sample` op, or fold into `panel_update`.
-- Client: inline sparklines in the existing popovers (TokenTooltip
-  gets a cumulative-spend trend; ContextSizeTooltip gets a window-size
-  trend over the turn history; a SessionTimeTooltip extension could
-  show per-turn duration).
-- Open question: persistence. In-memory is fine for live sessions;
-  serializing alongside panel state to disk would let us draw charts
-  for retired sessions too.
-
-## Use the tool-use `description` field for capsule summaries
-
-**Needs a ruling first (2026-12-25).** This entry is from May. Bash capsules have shown the condensed
-command since June, and were tuned again in August, so putting the description first would undo
-that. It is built on the branch `claude/bash-descriptions`: the description as the label, and the
-command on hover.
-
-Most tool_use messages carry a `description` field with a short
-plain-English summary the model wrote alongside the call (e.g. Bash
-descriptions like "List files in current directory", Edit's "Rename
-foo → bar"). Today our tool capsules render the tool name + a
-truncated `input` blob; the model-authored description is right there
-and is almost always a better at-a-glance label.
-
-Wins:
-- Cheaper-to-scan transcripts — readers don't have to parse a JSON
-  input to figure out what a tool call did.
-- Free i18n / phrasing — the model already adapts the description to
-  the actual call.
-- Especially useful for Bash (where `command` is opaque) and Agent
-  (where the description is *the* point of the call).
-
-Implementation sketch:
-- Parser already preserves the raw tool_use payload; surface
-  `description` on the view-item.
-- Capsule renderer: when `description` is present, show it as the
-  primary label and demote the raw input to the expand-on-click body.
-  Fall back to current behavior when absent.
-- Decide what to do when `description` and `input` disagree (rare but
-  possible) — probably show both, with `description` on top.
-
-## Project hue: take hue from .hued, clamp ranges everywhere
-
-Currently the processes panel uses `badgeColor()` in `lib/worktree.ts`
-to lift dim/desaturated project themes (e.g. brainhouse's `#320053`)
-into vibrant chip-friendly colors by clamping saturation ≥ 65% and
-lightness ≥ 55% while preserving hue. The same pattern should apply
-everywhere we surface a project's identity color in compact form:
-
-- Session chip background gradient (already wired through
-  `sessionChipBackground` in `ProcessRow.tsx` — uses `badgeColor`).
-- ProjectWidgetCard / ProjectWidgetChip accent strokes and
-  highlights.
-- TitleBar account/project chip backgrounds.
-- Any future "compact project identity" surface.
-
-Pattern: read the configured color (`panel.theme.background` or
-equivalent), pass through `badgeColor()` (or a sibling helper with
-view-specific min S/L floors). Pure hex → vibrant HSL. Already-HSL
-strings pass through unchanged.
-
-Could also flip the model: store hue-only at the source (a `.hued`
-mixin / variable already exists elsewhere) and let each consumer
-apply its own clamp range. That avoids the need to "un-darken"
-themes for compact UI surfaces; the source of truth is just `hue`,
-and S/L is chosen at render time per context.
-
-## Hooks manager widget: per-account enable/disable
-
-Initial pass shipped: each brainhouse-managed hook is registered as a
-labeled entry in `~/.claude*/settings.json` by `bin/init.js`, and the
-install summary now prints a per-role table. See `hookRegistry()` —
-adding a row there is the only thing required for a new hook to be
-discovered by install/uninstall and to show up in the summary.
-
-Still on the table:
-- **In-app manager UI.** A small widget (probably in the topbar gear
-  popover, or a dedicated /hooks page) listing every brainhouse hook
-  with a per-account toggle. Reads the same source-of-truth registry
-  the CLI uses, plus the current `~/.claude-*/settings.json` state for
-  each detected account directory, so the table shows installed vs
-  available per account independently.
-- **Persistence model.** Toggles either rewrite settings.json directly
-  (matching `brainhouse init` semantics) or maintain a separate
-  per-account opt-out list the dispatcher consults. Direct rewrite is
-  simpler; the opt-out list survives `brainhouse init` re-runs without
-  forcing the user to re-toggle.
-- **Discoverability.** Show each hook's description (purpose, what it
-  injects, when it fires) so the user understands what they're
-  toggling. Likely lives next to the existing prefs modal.
-
-## session-procs-reminder: broaden beyond strict session_id
-
-Initial pass shipped: a UserPromptSubmit hook
-(`hooks/session-procs-reminder.mjs`) that hits
-`GET /procs/by-session/:sessionId` and injects a compact one-line-per-
-process summary so sessions don't forget about dev servers they spun
-up. See `bin/init.js` for the registry entry.
-
-Today the endpoint filters strictly on `row.session_id === sid`.
-Discovered rows (`provenance: 'discovered'`) and rows whose Claude
-session has since unregistered are excluded even when the spawning
-session almost certainly *was* this one — e.g. a `vite` started via
-`run_in_background: true` whose parent shell exited.
-
-Sketch: broaden the filter to also include rows whose `cwd` descends
-from the active session's cwd (resolvable via the tracker's session
-registration). Trade-off: risk of cross-attributing a server that another
-session in the same project actually owns — probably fine since the
-reminder text already says "from this session" loosely, and the model
-can confirm via `bash_id` / port before acting.
-
-## Scratchpad dirs: figure out whether/how to detect & support them
-
-Newer Claude Code sessions get a per-session scratchpad temp dir the
-agent is told to use instead of /tmp:
-
-    /private/tmp/claude-<uid>/<project-slug>/<session-uuid>/scratchpad
-
-The path embeds the same project slug as `~/.claude*/projects/` and the
-session UUID matching the JSONL filename, so mapping a scratchpad to a
-panel is pure string ops. Brainhouse currently has no conception of it,
-and it barely appears in watched logs today (2 sessions / 12 mentions,
-mostly tool calls writing files there).
-
-Open question: whether/how to detect and support it at all. Candidate
-angles if we do: abbreviate scratchpad paths in tool-call renders
-(collapse the long prefix), or a panel affordance to peek at a live
-session's scratchpad contents.
-
-## Window-management throttling/debouncing (2026-08-03)
-
-Rapid panel churn (status flips, supersede dims, cold-start floods,
-delta bursts) can drive the layout through many transitions in quick
-succession — each one re-slotting/animating windows. We likely want
-rate-limiting: coalesce bursts so a panel that flips live→done→live
-inside a beat doesn't bounce through the grid, and stagger mass
-transitions.
-
-Where it belongs: **mechanism in windease, policy here.** windease owns
-the per-window FSMs and has the knob (`ThrottlePolicy`: `dwell` per
-machine, `stagger`, `notifyMs`). Brainhouse then just configures it
-(which events coalesce, dwell durations) rather than pre-filtering its
-own delta stream; today it sets only `notifyMs`
-(`client/src/layout/store.ts`).
-
-## Dock: prune dead sessions harder + group subtasks (2026-08-03)
-
-- **Aggressive dead-session pruning.** The dock accumulates far too many
-  dead sessions. Tighten the reaping policy for `mini` panels whose
-  session has ended (shorter retention window, or cap the dock to N dead
-  sessions and evict oldest-idle first — pinned/user-kept exempt).
-- **Group subtasks in the dock.** Subagent panels should nest under
-  their parent's dock entry the same way they group inside session
-  windows, instead of appearing as free-floating dock tiles.
+The UI rewrite at the end is planned but not imminent (maintainer, 2026-12-24). It deletes the dock, so
+weigh it before starting anything under "Layout".
 
 ## [HIGH] Abstract the terminal integration (iTerm2 → pluggable)
 
@@ -608,29 +17,30 @@ Terminal.app / Ghostty / kitty / WezTerm / tmux can slot in behind the
 same panel fields. Panel schema should carry a generic
 `terminal_ref: { kind, id }` rather than an iTerm-only GUID column.
 
-## [HIGH] Capture "how does this work?" questions into their own area
+## [HIGH] Collect the questions asked in each project
 
-Listen for questions about how things work and collect them in a
-dedicated area of brainhouse, separate from the panel/session surfaces.
-Start narrow: watch for `/btw` invocations in session transcripts (the
-event watcher already sees every user_text / command artifact) and store
-each captured question with its session id, project, and timestamp.
-Needs: a small server-side store (persist alongside intentions), a
-transform/parser hook to detect the trigger, and a UI surface to browse
-the collected questions. Later: widen detection beyond `/btw` (heuristic
-or model-assisted "this is a how-does-X-work question").
+A dedicated area, separate from the panels, for the questions asked in each
+project. Two asks, the second meant to replace the first's direction:
+
+- **"How does this work?" questions.** Start narrow: watch for `/btw` in
+  transcripts and store each question with its session id, project, and
+  timestamp, beside intentions, with a UI to browse them. Later, widen past
+  `/btw`, by heuristic or model.
+- **HUD mode + question tagger (2026-08-27).** `/btw` is the right idea with
+  the wrong UX. A UI mode shaped like a HUD rather than the grid, fed by an
+  out-of-band model pass that labels user turns question, directive, or
+  control. Designed and not started:
+  `docs/superpowers/specs/2026-08-27-question-tagger-design.md`, which has the
+  measurements showing that no cheap rule works. Its first step needs no model:
+  log the `AskUserQuestion` calls already in the transcripts.
 
 ## [HIGH] Cap browser-MCP spawn at the MCP config
 
 Sessions launch `@playwright/mcp` and `chrome-devtools-mcp` servers they
 never browse with: on 2026-08-26, **116 processes and 6.05 GB RSS** held by
-18 live sessions, none of them orphaned. The top widget's RSS column and
-reclaimable-memory banner clean that up by hand
-(`docs/superpowers/specs/2026-08-26-process-memory-accounting-design.md`).
-
-Still open and NOT in that spec: capping browser-MCP spawn at the MCP config so
-sessions stop launching servers they never browse with. That prevents the sprawl
-instead of cleaning it up, and is the better fix — do it too.
+18 live sessions, none of them orphaned. The top widget's reclaimable-memory
+banner cleans that up by hand; capping the spawn at the MCP config prevents
+it, and is the better fix.
 
 Tested 2026-08-26, which the banner's batch-kill depends on: TERM to the four
 `@playwright/mcp` processes under a 4-day-old `claude --continue` left that
@@ -639,37 +49,36 @@ session is therefore safe for the session itself. Still unknown: what that
 session does when it *next* reaches for a browser tool — whether the harness
 reconnects on demand or the call just fails.
 
-## HUD mode + question tagger (2026-08-27)
+## Use the tool-use `description` field for capsule summaries
 
-New UI mode shaped like a HUD rather than the grid. The motivating
-capability: keep track of the actual questions asked in each project.
-The `/btw` feature is the right idea with the wrong UX, and this is the
-replacement direction.
+**Needs a ruling first (2026-12-25).** This entry is from May. Bash capsules have shown the condensed
+command since June, and were tuned again in August, so putting the description first would undo
+that. It is built on the branch `claude/bash-descriptions`: the description as the label, and the
+command on hover.
 
-Designed: `docs/superpowers/specs/2026-08-27-question-tagger-design.md`.
-An out-of-band `claude-haiku-4-5` pass, sibling to `server/src/titler.ts`,
-labelling user turns question / directive / control. Measured on 280 real
-turns: punctuation is a coin flip (half of `?` turns are directives) and
-"did the reply use tools" is no better (14% of `?` turns got a tool-free
-reply, because codebase questions need reads). So it needs the model.
+The case for it: the model already writes a short plain-English summary of most calls ("List files in
+current directory"), which scans faster than the input, most of all for Bash, whose `command` is opaque,
+and Agent, where the description is the point of the call. If the description and the input disagree
+(rare but possible), probably show both, with the description on top.
 
-Start with the free half — `AskUserQuestion` is already structured and
-appears 217× across 200 transcripts, needing no inference at all.
+## Startup and page load
 
-## The auto-picked `.hued` foreground ignores WCAG
+None currently painful.
 
-`buildTheme` (`server/src/theme.ts`) picks black or white by a YIQ threshold
-of 128, while every other color choice goes by WCAG contrast
-(`server/src/contrast.ts`, shared with the client). Switching turns some
-mid-tones' text from white to black (pure red: 4.0:1 on white, 5.3:1 on
-black), so look at the themes in use first.
-
-## `npm run check` fails on files nobody is editing
-
-`biome check` reports format errors in `client/.ladle/components.tsx` and
-`client/src/ReplayView.tsx`, and an empty-title error on
-`client/src/assets/icons/jq.svg`. Seen 2026-10-10 on a clean tree. Fix them or
-exclude them, so the check means something again.
+- **Show the startup scan's progress, and hold back partial panels.** The
+  scan lists its files before it reads them, and `trpc.scanProgress` says how
+  many are done, of how many (the debug tile shows it). Still to do: tell
+  "still catching up" from "live" in the UI, like a progress bar that goes
+  away once every transcript is read, and batch a session's deltas until its
+  backlog is fully ingested, so the UI stops churning through partial state.
+- **Client bundle**: build warns about >500 kB chunks — no
+  code-splitting today (1.14 MB entry chunk; mermaid already split).
+- **Render storm**: everything still mounts at once; the grid could
+  virtualize or stagger below-the-fold panels if panel counts grow.
+- **[TEST CASE] Misbehaving subagent status tracking.** Subagent statuses were
+  tracked incorrectly around the cold-start flood of 2026-06-16, in the session
+  that filed this. Pin its transcript path and the offending record's `ts` as a
+  fixture for the liveness logic (relates to f8dc933).
 
 ## Delta stream: protocol version and sequence numbers
 
@@ -687,5 +96,319 @@ code, and it can't detect a dropped delta. Neither has hurt yet (2026-11-15):
 Fix when that case first bites: stamp the snapshot with a protocol version
 and give each delta a sequence number. A client that sees a different
 version reloads; one that sees a gap asks for a fresh snapshot. Remove the
-`unknown as Delta` cast in `client/src/useDeltaStream.ts` at the same time.
-Don't raise `LIVE_WINDOW` to paper over replay problems.
+`unknown as Delta` cast in `client/src/useDeltaStream.ts` at the same time,
+and harden its `onError → offline` path (defensive only: tRPC v11 reconnects
+by itself). Don't raise `LIVE_WINDOW` to paper over replay problems.
+
+## Layout: drag, resize, tiling, and the dock
+
+One direction, roughly in order. The rewrite below would drop the dock items.
+
+- **Universal object drag.** Any session in any state can be picked up, and
+  every plausible drop target accepts the attempt; the drop site decides whether
+  the move means anything, and shows a "no" cursor or no-ops if not. Today
+  dragging works only where it was wired up: a done panel can't be reordered
+  against live ones, and an ended one can't be dragged to the trash. Needs a
+  handle on every PanelCard (nested, live, done, mini, ended, pinned), and as
+  targets the dock (demote from the grid), the trash button, and, later, each
+  panel's header ("merge", or "open relative to"). Open question: a ghost
+  preview at the target, or the native drag image plus the `.drop-target`
+  outline the grid slots use? Probably the latter.
+- **Drag to resize.** Drag a panel's edges or corners to give it more cells,
+  which generalizes the `wide` set to arbitrary column and row spans, saved per
+  panel id. Needs grid-line snapping and a small handle.
+- **Tiled window management.** Replace the auto-fill grid with a tiling
+  layout: drag panels into slots, resize between rows, and keep a layout per
+  project. Likely needs its own layout state in `App.tsx` and a thin manager
+  component.
+- **Rate-limit panel churn (2026-08-03).** Status flips, supersede dims,
+  cold-start floods, and delta bursts re-slot and animate windows in quick
+  succession. Coalesce, so a panel that flips live→done→live inside a beat
+  doesn't bounce through the grid, and stagger mass transitions. **Mechanism in
+  windease, policy here:** its `ThrottlePolicy` has `dwell` per machine,
+  `stagger`, and `notifyMs`, and brainhouse sets only `notifyMs`
+  (`client/src/layout/store.ts`). Configure it rather than pre-filtering the
+  delta stream.
+- **Prune dead sessions from the dock harder (2026-08-03).** It accumulates
+  far too many. Shorten retention for `mini` panels whose session has ended, or
+  cap the dock at N dead sessions and evict the oldest idle first; pinned and
+  user-kept panels are exempt.
+- **Group subtasks in the dock (2026-08-03).** Subagent panels should nest under
+  their parent's dock entry, as they do inside session windows, not float as
+  tiles of their own.
+
+## Token, cost, and time statistics
+
+The capsule shows a running total per session, with cost and context size.
+What's missing is anything over time.
+
+- **Keep a time series, for sparklines.** Totals only today. Append a sample
+  (timestamp, buckets, context size) on each `resource_usage` event, in a capped
+  ring buffer (say 200), sent as a new `panel_sample` delta or inside
+  `panel_update`. It feeds small charts in the popovers that exist:
+  cumulative spend in TokenTooltip, window size in ContextSizeTooltip, turn
+  duration in SessionTimeTooltip; and an activity sparkline on project widgets.
+  Open question: in memory is enough for live sessions, and saving to disk
+  would chart retired ones too.
+- **Rates and rollups.** Tokens per minute while live, and a per-project total
+  over a span ("~3M tokens in ~/src/foo this week").
+  `session_summary.total_tokens` has each session's lifetime total.
+- **Budgets.** Per-project budget prefs that flash the panel when crossed.
+- **Foreign-hook overhead.** Detect text injected by hooks that aren't
+  brainhouse's, from the JSONL. Speculative until it's seen to matter.
+- **Pricing table upkeep.** `server/src/tokenPricing.ts` was read 2026-12-25; a
+  model that ships later shows no $ until it is added. Consider a build-time
+  pull from a versioned source.
+- **One model shows no $.** Its price depends on each request's prompt length
+  (see the table's notes). `addUsage` (`server/src/tokens.ts`) sees each request,
+  so it could split that model's totals by length once both prices are in.
+- **Usage may be counted more than once.** Claude Code may write one record per
+  content block of a message, each repeating the message's `usage`. If so,
+  `extractUsage` in `server/src/parser.ts` counts it once per block. Check a
+  real transcript for records that share a `message.id`, and count each id once.
+
+## Titles and the title bar
+
+- **More timers.** The title bar shows one: time since the last event while
+  live, `+5m` when done or mini. Others, each useful in different states:
+  - since the last user prompt (how long has it worked unattended?)
+  - time in the current state (busy for 20 minutes isn't idle for 20)
+  - time to first token of the current turn
+  - think and tool time against idle time, summed over the session
+  - when Stop or SubagentStop actually fired, against the last event ingested
+  - time since pin, since pinned panels don't auto-demote
+
+  Open question: probably one by default and a hover reveal for the rest,
+  perhaps in the meta layout's second row.
+- **Layered titles** ("opened: setup → now: bug") instead of replacing in place.
+  Cheap to try once there are stronger signals to layer.
+- **Tool-mix heuristic** ("mostly Bash on Docker files → container debugging").
+  Signal against noise is unclear; revisit if titles still feel stale.
+- **Tell `general-purpose` subagents apart by their description**, which reads
+  like a category and has no structure. By ambition: keyword chips from its verbs
+  ("review", "find", "audit"), cheap and heuristic; a documented prefix
+  vocabulary (`review:`, `search:`) rendered as a badge, which fits "expose the
+  powerful primitive"; or embedding and clustering, overkill at this volume.
+  Pairs with the icons in `docs/claude-code-agents.md`, which tell the built-in
+  types apart.
+
+## Timeline, replay, and trace
+
+- **Inline timeline.** A third body class, `view-timeline`, so a panel can show
+  its events as the timeline without a lightbox.
+- **Cross-panel timeline.** A `/timeline` page with marks from every live panel,
+  with lanes grouped by panel or a filter chip strip.
+- **Playback**, at 1× / 4× / 16×: a play button on the timeline and on
+  `/?replay=`'s scrubber, to watch a session unfold. Not decided for the replay.
+- **Lane filters**, since every present lane always renders.
+- **Density.** Switch to a histogram bin per pixel when the visible span has
+  over 2k marks.
+- **Persist the timeline's view**, granularity, and selection per panel in intentions.
+- **Consider d3-brush/d3-zoom** if the hand-rolled interaction groans under edge
+  cases, like two-finger trackpad zoom on Safari.
+- **Trace beside the replay scrubber.** Which transform handled the event at the
+  cut, what it pushed, and what scratch state changed: a small extension of
+  `client/src/components/TraceTab.tsx`.
+- **Replay a parent with its subagents.** It holds one JSONL; this needs several
+  files merged by timestamp. Deferred: one file covers debugging transforms.
+- **TraceTab lists only the loaded events.** Loading older ones there also needs
+  them traced: the trace covers just what the panel's pipeline pass was given,
+  so they would all read as unmatched.
+- **Diagrams of the pipeline**: static Mermaid in `docs/` first (trivial), then
+  composable ones, each transform a reusable node snapped into a per-scenario
+  explainer (d3 or react-flow, bigger). The user's words: "more in line with
+  something like a flowchart that shows what comes in, what transforms it, and
+  what goes out, and ideally in a format where we could compose diagrams out of
+  many of those."
+
+## Rendering tool calls and records
+
+- **Merge consecutive separate Edits** on one file into shared hunks, as edits
+  within one MultiEdit already are; each still gets its own hunk in the lightbox.
+- **Per-op `+N −M` chips** in the lightbox header, beside the per-file total.
+- **Detail layers.** Turn "collapse noisy tool results" into levels: `summary`
+  (a one-line chip), `standard` (today's panel), and `full` (the lightbox). Set a
+  default per artifact type, not per tool ("file read", "tool result", "agent
+  prompt", "agent final message"), and let the user shift the global floor or pin
+  a type.
+- **Newer record types.** Decide which passthrough `meta` records deserve
+  first-class rendering. Seen so far: `custom-title`, `agent-name`,
+  `subagent-meta`, `permission-mode`, `agent-color`, `pr-link`,
+  `queue-operation`, `file-history-snapshot`, `attachment`, `last-prompt`.
+- **Scratchpad dirs.** Newer sessions get
+  `/private/tmp/claude-<uid>/<project-slug>/<session-uuid>/scratchpad`, which
+  maps to a panel by string operations alone. Open question whether to support it
+  at all (2 sessions and 12 mentions in the watched logs when filed): abbreviate
+  the path in tool calls, or add a way to peek at a live session's scratchpad.
+
+## Project widgets and project color
+
+- **Content**: key files (`key_files_json`) and the last-prompt summary
+  (`key_decisions`), both already in `session_summary`.
+- **Exclusions pref**: hide specific projects from prefs.
+- **Cold-project rule**: optionally show a widget only when its project has had
+  no activity in N days.
+- **Restore a dismissed widget.** It stays hidden until its `hidden_at` row is
+  cleared. Add a `show` affordance if that proves annoying.
+- **Clamp project color everywhere it's compact.** `badgeColor()`
+  (`client/src/lib/worktree.ts`) lifts dim themes, like brainhouse's `#320053`,
+  to a visible saturation and lightness while keeping the hue. The processes
+  widget uses it; ProjectWidgetCard and ProjectWidgetChip accents, and the title
+  bar's account and project chips, should too. Or flip the model: keep only the
+  hue at the source, as a `.hued` variable, and let each consumer choose S and L.
+- **The auto-picked `.hued` foreground ignores WCAG.** `buildTheme`
+  (`server/src/theme.ts`) picks black or white by a YIQ threshold of 128, while
+  every other color choice goes by WCAG contrast (`server/src/contrast.ts`).
+  Switching turns some mid-tones' text from white to black (pure red: 4.0:1 on
+  white, 5.3:1 on black), so look at the themes in use first.
+
+## Awaiting-input notifications
+
+No urgency.
+
+- **Favicon badge or dot**, beside the title flash. Needs a small canvas helper.
+- **Panel-level wake-up.** When the flag flips on, scroll the panel into view and
+  pulse it. Today that happens only on a toast click.
+
+## Hooks and onboarding
+
+`hookRegistry()` in `bin/init.js` is the one list of brainhouse's hooks.
+
+- **Show what `brainhouse init` changes, before it does.** `--dry-run` exists and
+  a new user won't think of it. First run should show a diff, say why each hook
+  is there (Stop → instant idle detection, Notification → awaiting-input badge),
+  and make the `brainhouse: true` marker that reverses them prominent.
+- **Install prompts too, optionally.** The checklist convention, the end-of-turn
+  "did you learn anything", and the self-assessment and interruption hints are
+  prompts the user needs in their CLAUDE.md or a skill, and nothing tracks them.
+- **Rules for both:** never modify a user's file without showing the diff; wrap
+  brainhouse's text in `<!-- brainhouse:start -->` / `<!-- brainhouse:end -->` so
+  uninstall is mechanical; make each addition opt-in, not bundled; and offer
+  "what does brainhouse touch on my machine?" at any time (`brainhouse status`,
+  or in the UI).
+- **An in-app hooks manager**, in the gear popover or on a `/hooks` page: every
+  hook with its description and a toggle per account, showing installed against
+  available from each `~/.claude-*/settings.json`. A toggle either rewrites
+  settings.json, which is simpler, or keeps a per-account opt-out list the
+  dispatcher reads, which survives a rerun of `brainhouse init`.
+- **Broaden session-procs-reminder past a strict session id.**
+  `/procs/by-session/:sessionId` leaves out discovered rows and rows whose session
+  has unregistered, even when this session almost certainly started them, like a
+  `vite` whose parent shell exited. Include rows whose `cwd` descends from the
+  session's. The risk is naming a server that another session in the project
+  owns; the model can confirm by `bash_id` or port before acting.
+
+## Focus tracker (`utils/focus/`)
+
+Its Hammerspoon half writes which Claude session's terminal has focus to
+`~/.claude/focus/active`. **Nothing in brainhouse reads that file**, so no panel
+is highlighted yet. The contract is in `utils/focus/README.md`.
+
+- Read the file in the server and highlight the matching panel.
+- Move the register and unregister scripts under `hooks/dispatcher.mjs`, which
+  already has SessionStart and SessionEnd routes, to save two hook calls.
+
+## Agent signals: what a session is doing and needs
+
+A wishlist, not ready to build. Some need Claude Code to adopt a convention;
+others only need brainhouse to recognize one the agent follows.
+
+- **Checklists, further** (the `brainhouse-checklist` block works today):
+  distinguish the starting plan from mid-stream additions, show what a revision
+  added or removed in the bubble itself, and show time elapsed per item so a
+  stuck one is obvious.
+- **Progress that isn't a checklist.** A "status only" update that replaces one
+  line rather than stacking bubbles, numeric progress (`{done: 23, total: 100}`)
+  as a bar, and "waiting on" hints (`external API`, `long-running build`) so the
+  silence is expected.
+- **Does this turn expect a reply?** `expects_reply: bool | 'optional'`, to
+  de-emphasize panels that aren't blocking on anyone.
+- **Is this urgent?** `urgency: 'info' | 'attention' | 'blocking'`, to tell "I
+  need a decision now" and catastrophic results from background progress. Feeds
+  the awaiting-input alerts, as `expects_reply` would.
+- **Subagent intent.** A self-summary the subagent updates as it works, beside the
+  parent's `description`, to show drift: "the goal was X but it is now off doing Y."
+- **Confidence.** "Check my work" against "well-trodden", as a badge per bubble or
+  tool call.
+- **Projected cost.** "This next step will probably need ~50k more tokens", so a
+  session can be killed before it spirals.
+- **Interruption points.** "Ok to interrupt here" against "in the middle of an
+  atomic operation". Could replace some of the dance around SubagentStop.
+- **"Did you learn anything worth remembering?"** At session end, or from a
+  "harvest learnings" button, ask the agent, then let the user accept, edit, or
+  discard each item before anything is written; agents volunteer things that
+  aren't worth keeping. Homes: a per-project file (`<cwd>/.claude/learnings.md`),
+  global memory, or a `session_summary.learnings` field to query later. Unlike
+  `key_decisions`, which is about the work, a learning is about the world: a
+  constraint, a quirk, a convention.
+
+## `npm run check` fails on files nobody is editing
+
+`biome check` reports format errors in `client/.ladle/components.tsx` and
+`client/src/ReplayView.tsx`, and an empty-title error on
+`client/src/assets/icons/jq.svg`. Seen 2026-10-10 on a clean tree. Fix them or
+exclude them, so the check means something again.
+
+## UI rewrite (planned, not imminent; 2026-12-24)
+
+No code is written. windease supports the dashboard wanted, one that rearranges itself constantly with
+items sized by importance; the design below was made to test that, and stalled on the job model.
+
+**What was wrong with 1.0:** too much on screen at once (dock, `top`-like widget, and eight transcripts), too
+heavy, and glow effects that don't earn their cost. **Priorities, in order:** *is anything waiting for me
+right now*; see timely artifacts without opening Preview and losing focus; timeliness over per-session
+conversation flow.
+
+**Settle first: jobs are the currency, not sessions, and one session can have content in more than one
+band.** The earlier rank model was one card per session, with a session in the band promoted out of the grid;
+all of it needs redoing against jobs. What a job is, how it's derived from a transcript, and its lifecycle
+are undefined.
+
+**Shell (provisional),** re-slotting the nested strips in `client/src/layout/store.ts`:
+
+```
+┌─────────────────────────────────────┐
+│ topbar                    (sizing.h)│  root strip, axis y
+├─────────────────────────────────────┤
+│ attention band            (sizing.h)│  hidden when empty
+├──────────────────────┬──────────────┤
+│    priority grid     │  artifacts   │  workarea strip, axis x
+│                      │   column     │  ← draggable seam
+└──────────────────────┴──────────────┘
+```
+
+- The band is a new root-strip pane, hidden with `hideNode` when nothing waits, so its presence answers "is
+  anything waiting" from the corner of an eye.
+- The sidebar pane becomes the artifacts column, keeping its `hints.maxSize` cap and its seam.
+- The processes widget becomes a pinned tile in the grid, which deletes the `main-area` strip level.
+- **The dock is deleted.** Overflow is not rendered; finding old work moves to search.
+- The grid's capacity is `maxRows`, derived from a minimum legible cell height, not an arbitrary N.
+- Rank changes have hysteresis: promote at once, demote only after the condition holds. windease's `dwell` is
+  keyed to its own machines, so this is brainhouse's own pure function.
+
+**Four specs, in this order:**
+
+1. Shell, attention model, and priority grid. Blocked on the job model.
+2. Artifact surfacing: extract every artifact a session produces, store it, render it inline. The largest
+   piece, and the thing most wanted. It can land into an empty region without blocking the shell.
+3. Recently closed, which with transcript search (built 2026-10-08) makes deleting the dock safe.
+4. The job model, which blocks 1 and may belong inside it.
+
+**How windease fits:** `gridStrategy`. Priority is `childOrder`; importance is `placement.span`, in cells; it
+packs first-fit, so a later small item fills the hole a big one left; `maxRows`/`maxItems` push the rest to
+`unplaced`; reordering animates at `settleMs`; pinning outranks everything. Against thrash, `stagger` is the
+most valuable of the `ThrottlePolicy` levers for a busy wall.
+
+**Copy `~/src/portfolio`, not the 1.0 client:** `src/components/TileWorkspace.tsx` and `src/lib/tileLayout.ts`
+are a working precedent, one `gridStrategy` container with a flat `childOrder`. Lift four things, checking its
+windease version against brainhouse's first:
+
+- Register once and never unregister. Filtering is `hideNode`/`showNode`, so `childOrder` is never rewritten
+  and an iframe or video survives a filter change. This is most of the answer to layout thrash.
+- The responsive column policy: forced columns below breakpoints, `maxCols` above. **Trap:** the store deletes
+  only config keys handed to it as `undefined`, so an omitted `cols` lingers. Always pass every key.
+- `useSyncExternalStore` with a by-value signature string, to make the item list settle.
+- `settleMs` gated on a motion mode, the lever for "the effects aren't worth what we pay."
+
+Mockups of the options chosen between are in `.superpowers/brainstorm/` (`sections.html`, `regions.html`;
+ignored by git, so only on the Mac).
